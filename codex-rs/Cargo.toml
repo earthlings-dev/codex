@@ -174,7 +174,7 @@ members = [
     "plugin",
     "model-provider",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.173.0"
@@ -373,7 +373,7 @@ aws-types = "1"
 axum = { version = "0.8", default-features = false }
 base64 = "0.22.1"
 bitflags = "2.13.1"
-blake3 = "1.8.2"
+blake3 = "=1.8.2"
 bm25 = "2.3.2"
 bytes = "1.10.1"
 caseless = "0.2.2"
@@ -424,7 +424,7 @@ icu_decimal = "2.1"
 icu_locale_core = "2.1"
 icu_provider = { version = "2.1", features = ["sync"] }
 ignore = "0.4.30"
-image = { version = "^0.25.9", default-features = false }
+image = { version = "=0.25.9", default-features = false }
 include_dir = "0.7.4"
 indexmap = "2.12.0"
 insta = "1.46.3"
@@ -523,7 +523,6 @@ sqlx = { version = "=0.9.0", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",
     "sqlite-bundled",
-    "time",
     "uuid",
 ] }
 # Derives and migration embedding do not need query macros or a host SQLite driver.
@@ -542,7 +541,7 @@ test-log = "0.2.19"
 textwrap = "0.16.2"
 thiserror = "2.0.17"
 tikv-jemallocator = "=0.7.0"
-time = "0.3.47"
+time = "=0.3.47"
 tiny_http = "0.12"
 tokio = "1"
 tokio-rustls = "0.26.4"
@@ -600,6 +599,7 @@ zip = { version = "9.0.0", default-features = false, features = [
     "zstd",
 ] }
 zstd = "0.13"
+zune-core = "=0.5.1"
 
 wiremock = "0.6"
 zeroize = "1.8.2"

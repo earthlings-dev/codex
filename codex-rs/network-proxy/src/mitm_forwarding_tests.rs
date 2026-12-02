@@ -10,11 +10,12 @@ use crate::mitm_hook::MitmHookConfig;
 use crate::mitm_hook::MitmHookMatchConfig;
 use crate::runtime::network_proxy_state_for_policy;
 use pretty_assertions::assert_eq;
-use rama_tls_rustls::dep::pki_types::PrivateKeyDer;
-use rama_tls_rustls::dep::pki_types::pem::PemObject;
-use rama_tls_rustls::dep::rcgen::CertificateParams;
-use rama_tls_rustls::dep::rcgen::KeyPair;
+use rama_core::rt::Executor;
 use rama_tls_rustls::dep::tokio_rustls::TlsAcceptor;
+use rcgen::CertificateParams;
+use rcgen::KeyPair;
+use rustls_pki_types::PrivateKeyDer;
+use rustls_pki_types::pem::PemObject;
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::path::Path;
@@ -122,7 +123,7 @@ async fn tls_origin_with_hook(
         policy: MitmPolicyContext {
             target_host: "localhost".to_string(),
             target_port: port,
-            scheme: Scheme::HTTPS,
+            scheme: Protocol::HTTPS,
             mode: NetworkMode::Full,
             app_state,
         },
@@ -311,7 +312,7 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
                     Ok::<_, std::convert::Infallible>(Response::new(Body::empty()))
                 }
             });
-            HttpServer::h2(Executor::default())
+            HttpServer::new_h2(Executor::default())
                 .service(service)
                 .serve(ServiceInput::new(stream))
                 .await
@@ -348,7 +349,7 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
             move |request| handle_mitm_request(request, Arc::clone(&context))
         });
         let guest_server = tokio::spawn(async move {
-            HttpServer::http1()
+            HttpServer::new_http1(Executor::default())
                 .service(handler)
                 .serve(ServiceInput::new(io))
                 .await

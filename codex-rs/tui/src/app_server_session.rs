@@ -148,6 +148,7 @@ use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
 use codex_config::ConfigLayerSource;
+use codex_config::types::AppToolApproval;
 use codex_context_fragments::SideConversationPolicy;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::ThreadId;
@@ -845,6 +846,9 @@ impl AppServerSession {
                 app_event_tx,
                 status_updates,
                 worktrees,
+                config
+                    .tui_peer_message_approval_mode
+                    .unwrap_or(AppToolApproval::Prompt),
             )
             .await?,
         );

@@ -65,6 +65,7 @@ impl LocalSettings {
             tui: Tui {
                 default_hosts: Default::default(),
                 notification_settings: config.tui_notifications.clone(),
+                peer_message_approval_mode: config.tui_peer_message_approval_mode,
                 animations: config.animations,
                 screen_reader_detection_done: None,
                 effects: config.tui_effects,

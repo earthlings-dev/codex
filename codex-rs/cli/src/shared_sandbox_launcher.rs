@@ -96,10 +96,10 @@ struct Finished {
 pub async fn run(codex_linux_sandbox_exe: Option<PathBuf>) -> anyhow::Result<()> {
     let (out_tx, mut out_rx) = mpsc::channel::<Value>(32);
     let stdin = controller_stdin()?;
-    let disconnect = AsyncFd::with_interest(
-        std::io::stdin().as_fd().try_clone_to_owned()?,
-        Interest::READABLE,
-    )?;
+    let disconnect_fd = std::io::stdin().as_fd().try_clone_to_owned()?;
+    // SAFETY: The owned duplicate stays open and its descriptor is stable until deregistration.
+    let disconnect = unsafe { AsyncFd::register_with_interest(disconnect_fd, Interest::READABLE) }
+        .map_err(std::io::Error::from)?;
     let mut stdout = controller_stdout()?;
     let writer = tokio::spawn(async move {
         while let Some(value) = out_rx.recv().await {
