@@ -10,6 +10,7 @@ use app_test_support::ChatGptAuthFixture;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
 use app_test_support::write_chatgpt_auth;
+use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::CodexErrorInfo;
 use codex_app_server_protocol::ItemCompletedNotification;
 use codex_app_server_protocol::ItemStartedNotification;
@@ -17,6 +18,9 @@ use codex_app_server_protocol::JSONRPCError;
 use codex_app_server_protocol::RawResponseCompletedNotification;
 use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ResponseUsageMetadata;
+use codex_app_server_protocol::ServerRequest;
+use codex_app_server_protocol::ThreadCompactIfIdleParams;
+use codex_app_server_protocol::ThreadCompactIfIdleResponse;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadForkParams;
@@ -27,6 +31,8 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
+use codex_app_server_protocol::ThreadStatus;
+use codex_app_server_protocol::ThreadStatusChangedNotification;
 use codex_app_server_protocol::TokenUsageBreakdown;
 use codex_app_server_protocol::TurnCompletedNotification;
 use codex_app_server_protocol::TurnStartParams;
@@ -674,6 +680,221 @@ async fn thread_compact_start_rejects_unknown_thread_id() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thread_compact_if_idle_requires_current_turn_and_open_cache_window() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let reply = responses::sse(vec![
+        responses::ev_assistant_message("seed", "Saved the conversation state."),
+        responses::ev_completed_with_tokens("seed", /*total_tokens*/ 70_000),
+    ]);
+    let compacted = responses::sse(vec![
+        json!({
+            "type": "response.output_item.done",
+            "item": {"type": "compaction", "encrypted_content": "COMPACTED"}
+        }),
+        responses::ev_completed_with_tokens("compacted", /*total_tokens*/ 200),
+    ]);
+    let mock = responses::mount_sse_sequence(&server, vec![reply, compacted]).await;
+    let codex_home = TempDir::new()?;
+    compaction_config(&server.uri(), /*auto_compact_limit*/ 200_000)
+        .with_root_config("model_context_window = 100000")
+        .with_provider_name("OpenAI")
+        .with_provider_config("requires_openai_auth = true")
+        .write(codex_home.path())?;
+    write_chatgpt_auth(
+        codex_home.path(),
+        ChatGptAuthFixture::new("access-chatgpt").plan_type("pro"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .with_env_overrides(&[("OPENAI_API_KEY", None)])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let thread_id = start_thread(&mut mcp).await?;
+    let previous_turn_id = send_turn_and_wait(&mut mcp, &thread_id, "Seed conversation").await?;
+    timeout(DEFAULT_READ_TIMEOUT, async {
+        loop {
+            let status: ThreadStatusChangedNotification =
+                mcp.read_notification("thread/status/changed").await?;
+            if status.thread_id == thread_id && status.status == ThreadStatus::Idle {
+                return Ok::<_, anyhow::Error>(());
+            }
+        }
+    })
+    .await??;
+
+    let start_before = chrono::Utc::now().timestamp() + 60;
+    let mut compaction_turns = Vec::new();
+    for (prior, deadline) in [
+        (previous_turn_id.as_str(), 0),
+        ("superseded", start_before),
+        (previous_turn_id.as_str(), start_before),
+    ] {
+        let response = request_idle_compaction(&mut mcp, &thread_id, prior, deadline).await?;
+        compaction_turns.push(response.turn_id);
+    }
+
+    let compacted = wait_for_context_compaction_completed(&mut mcp).await?;
+    assert_eq!(compaction_turns.last(), Some(&compacted.turn_id));
+    assert_eq!(mock.requests().len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn thread_compact_if_idle_preserves_an_outstanding_question_and_its_answer() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+
+    let server = responses::start_mock_server().await;
+    let answer = |id, text, tokens| {
+        responses::sse(vec![
+            responses::ev_assistant_message(id, text),
+            responses::ev_completed_with_tokens(id, tokens),
+        ])
+    };
+    let question = responses::sse(vec![
+        responses::ev_function_call(
+            "question",
+            "request_user_input",
+            &json!({
+                "questions": [{
+                    "id": "continue",
+                    "header": "Continue",
+                    "question": "Continue the task?",
+                    "options": [
+                        {"label": "Yes", "description": "Continue the task."},
+                        {"label": "No", "description": "Stop here."}
+                    ]
+                }]
+            })
+            .to_string(),
+        ),
+        responses::ev_completed_with_tokens("question-response", /*total_tokens*/ 70_000),
+    ]);
+    let compacted = responses::sse(vec![
+        json!({
+            "type": "response.output_item.done",
+            "item": {"type": "compaction", "encrypted_content": "PREVIOUS_TURNS"}
+        }),
+        responses::ev_completed_with_tokens("compacted", /*total_tokens*/ 400),
+    ]);
+    let mock = responses::mount_sse_sequence(
+        &server,
+        vec![
+            answer(
+                "seed",
+                "Saved the conversation state.",
+                // 80% remaining in the mock model's 95,000 usable tokens after the 12,000-token baseline.
+                /*total_tokens*/
+                28_600,
+            ),
+            answer(
+                "more",
+                "Accumulated more context.",
+                /*total_tokens*/ 70_000,
+            ),
+            question,
+            compacted,
+            answer("done", "Continuing the task.", /*total_tokens*/ 1000),
+        ],
+    )
+    .await;
+    let codex_home = TempDir::new()?;
+    compaction_config(&server.uri(), /*auto_compact_limit*/ 200_000)
+        .with_root_config(
+            "model_context_window = 100000\nmodel_post_turn_compact_threshold_percent = 0",
+        )
+        .with_provider_name("OpenAI")
+        .with_provider_config("requires_openai_auth = true")
+        .with_features(&BTreeMap::from([(
+            Feature::DefaultModeRequestUserInput,
+            true,
+        )]))
+        .write(codex_home.path())?;
+    write_chatgpt_auth(
+        codex_home.path(),
+        ChatGptAuthFixture::new("access-chatgpt").plan_type("pro"),
+        AuthCredentialsStoreMode::File,
+    )?;
+    let mut mcp = TestAppServer::builder()
+        .with_codex_home(codex_home.path())
+        .with_env_overrides(&[("OPENAI_API_KEY", None)])
+        .build_initialized_with_timeout(DEFAULT_READ_TIMEOUT)
+        .await?;
+    let thread = start_thread(&mut mcp).await?;
+    let seed_turn = send_turn_and_wait(&mut mcp, &thread, "Seed older context").await?;
+    request_idle_compaction(
+        &mut mcp,
+        &thread,
+        &seed_turn,
+        chrono::Utc::now().timestamp() + 60,
+    )
+    .await?;
+    send_turn_and_wait(&mut mcp, &thread, "Add more context").await?;
+    let turn = send_turn(&mut mcp, &thread, "Ask me before continuing").await?;
+    let ServerRequest::ToolRequestUserInput { request_id, .. } = timeout(
+        DEFAULT_READ_TIMEOUT,
+        mcp.read_stream_until_request_message(),
+    )
+    .await??
+    else {
+        panic!("expected an outstanding question");
+    };
+    request_idle_compaction(
+        &mut mcp,
+        &thread,
+        &turn,
+        chrono::Utc::now().timestamp() + 60,
+    )
+    .await?;
+    let compacted = wait_for_context_compaction_completed(&mut mcp).await?;
+    assert_eq!(compacted.turn_id, turn);
+
+    mcp.send_response(
+        request_id,
+        json!({"answers": {"continue": {"answers": ["Yes"]}}}),
+    )
+    .await?;
+    wait_for_turn_completed(&mut mcp, &turn).await?;
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 5);
+    assert!(requests[3].inputs_of_type("function_call").is_empty());
+    assert_eq!(
+        requests[4].inputs_of_type("function_call")[0]["call_id"],
+        "question"
+    );
+    let answer = requests[4]
+        .function_call_output_text("question")
+        .expect("the model should receive the original question's tool output");
+    let answer: serde_json::Value = serde_json::from_str(&answer)?;
+    assert_eq!(answer["answers"]["continue"]["answers"], json!(["Yes"]));
+    assert_eq!(
+        requests[4].inputs_of_type("compaction")[0]["encrypted_content"],
+        "PREVIOUS_TURNS"
+    );
+    Ok(())
+}
+
+async fn request_idle_compaction(
+    mcp: &mut TestAppServer,
+    thread: &str,
+    turn: &str,
+    deadline: i64,
+) -> Result<ThreadCompactIfIdleResponse> {
+    mcp.request(|request_id| ClientRequest::ThreadCompactIfIdle {
+        request_id,
+        params: ThreadCompactIfIdleParams {
+            thread_id: thread.to_string(),
+            previous_turn_id: turn.to_string(),
+            model: "mock-model".to_string(),
+            start_before: deadline,
+        },
+    })
+    .await
+}
+
 async fn start_thread(mcp: &mut TestAppServer) -> Result<String> {
     let thread_id = mcp
         .send_thread_start_request_with_auto_env(ThreadStartParams {
@@ -691,6 +912,12 @@ async fn send_turn_and_wait(
     thread_id: &str,
     text: &str,
 ) -> Result<String> {
+    let turn = send_turn(mcp, thread_id, text).await?;
+    wait_for_turn_completed(mcp, &turn).await?;
+    Ok(turn)
+}
+
+async fn send_turn(mcp: &mut TestAppServer, thread_id: &str, text: &str) -> Result<String> {
     let turn_id = mcp
         .send_turn_start_request(TurnStartParams {
             thread_id: thread_id.to_string(),
@@ -704,7 +931,6 @@ async fn send_turn_and_wait(
         .await?;
     let TurnStartResponse { turn } =
         timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(turn_id)).await??;
-    wait_for_turn_completed(mcp, &turn.id).await?;
     Ok(turn.id)
 }
 

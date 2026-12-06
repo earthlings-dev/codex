@@ -22,9 +22,11 @@ use tokio::sync::oneshot;
 
 use super::TurnTokenUsage;
 use crate::agent::types::AgentExecutionGuard;
+use crate::session::CompactionPrefix;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInput;
 use crate::session::TurnInputQueue;
+use crate::session::input_wait_compaction::InputWaitCompaction;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
@@ -107,12 +109,18 @@ pub(crate) struct RunningTask {
     pub(crate) _timer: Option<codex_otel::Timer>,
 }
 
+struct PendingUserInput {
+    response: oneshot::Sender<AcceptedUserInputResponse>,
+    compaction: Option<oneshot::Sender<InputWaitCompaction>>,
+}
+
 /// Mutable state for a single turn.
 #[derive(Default)]
 pub(crate) struct TurnState {
     pending_approvals: Arc<PendingApprovals>,
     pending_request_permissions: HashMap<String, PendingRequestPermissions>,
-    pending_user_input: HashMap<String, oneshot::Sender<AcceptedUserInputResponse>>,
+    pending_user_input: HashMap<String, PendingUserInput>,
+    pub(crate) history_before_turn: Option<CompactionPrefix>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolResponse>>,
     pub(crate) pending_input: TurnInputQueue,
@@ -274,15 +282,33 @@ impl TurnState {
         &mut self,
         key: String,
         tx: oneshot::Sender<AcceptedUserInputResponse>,
-    ) -> Option<oneshot::Sender<AcceptedUserInputResponse>> {
-        self.pending_user_input.insert(key, tx)
+        compaction: oneshot::Sender<InputWaitCompaction>,
+    ) -> bool {
+        self.pending_user_input
+            .insert(
+                key,
+                PendingUserInput {
+                    response: tx,
+                    compaction: Some(compaction),
+                },
+            )
+            .is_some()
     }
 
     pub(crate) fn remove_pending_user_input(
         &mut self,
         key: &str,
     ) -> Option<oneshot::Sender<AcceptedUserInputResponse>> {
-        self.pending_user_input.remove(key)
+        self.pending_user_input
+            .remove(key)
+            .map(|pending| pending.response)
+    }
+
+    pub(crate) fn take_user_input_compaction(
+        &mut self,
+        key: &str,
+    ) -> Option<oneshot::Sender<InputWaitCompaction>> {
+        self.pending_user_input.get_mut(key)?.compaction.take()
     }
 
     pub(crate) fn insert_pending_elicitation(

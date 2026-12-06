@@ -783,6 +783,12 @@ client_request_definitions! {
         serialization: thread_id(params.thread_id),
         response: v2::ThreadCompactStartResponse,
     },
+    #[experimental("thread/compact/ifIdle")]
+    ThreadCompactIfIdle => "thread/compact/ifIdle" {
+        params: v2::ThreadCompactIfIdleParams,
+        serialization: thread_id(params.thread_id),
+        response: v2::ThreadCompactIfIdleResponse,
+    },
     ThreadShellCommand => "thread/shellCommand" {
         params: v2::ThreadShellCommandParams,
         serialization: thread_id(params.thread_id),

@@ -1419,6 +1419,65 @@ async fn plan_slash_command_switches_to_plan_mode() {
 }
 
 #[tokio::test]
+async fn configured_plan_model_is_selected_by_slash_command_and_shift_tab() {
+    let (mut chat, mut events, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    let thread_id = ThreadId::new();
+    let mut session = plan_test_session(thread_id);
+    session.model = "gpt-6.2-sol".into();
+    session.reasoning_effort = Some(ReasoningEffortConfig::XHigh);
+    chat.config.plan_mode_model = Some("gpt-6.2-astra".into());
+    chat.config.plan_mode_reasoning_effort = Some(ReasoningEffortConfig::Max);
+    chat.handle_thread_session(session);
+
+    chat.dispatch_command(SlashCommand::Plan);
+    assert_eq!(chat.current_model(), "gpt-6.2-astra");
+    chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+    assert_eq!(chat.current_model(), "gpt-6.2-sol");
+    chat.handle_key_event(KeyEvent::from(KeyCode::BackTab));
+    assert_eq!(chat.current_model(), "gpt-6.2-astra");
+
+    let mut updates = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        if let AppEvent::SubmitThreadOp {
+            thread_id: target,
+            op:
+                AppCommand::OverrideTurnContext {
+                    collaboration_mode: Some(mode),
+                    ..
+                },
+        } = event
+        {
+            assert_eq!(target, thread_id);
+            updates.push((
+                mode.mode,
+                mode.settings.model,
+                mode.settings.reasoning_effort,
+            ));
+        }
+    }
+    assert_eq!(
+        updates,
+        vec![
+            (
+                ModeKind::Plan,
+                "gpt-6.2-astra".into(),
+                Some(ReasoningEffortConfig::Max),
+            ),
+            (
+                ModeKind::Default,
+                "gpt-6.2-sol".into(),
+                Some(ReasoningEffortConfig::XHigh),
+            ),
+            (
+                ModeKind::Plan,
+                "gpt-6.2-astra".into(),
+                Some(ReasoningEffortConfig::Max),
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn plan_slash_command_with_args_submits_prompt_in_plan_mode() {
     let (mut chat, _rx, mut op_rx) = make_chatwidget_manual(/*model_override*/ None).await;
     chat.set_feature_enabled(Feature::CollaborationModes, /*enabled*/ true);

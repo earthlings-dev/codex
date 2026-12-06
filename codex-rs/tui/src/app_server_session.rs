@@ -92,6 +92,8 @@ use codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse;
 use codex_app_server_protocol::ThreadBackgroundTerminalsListParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
+use codex_app_server_protocol::ThreadCompactIfIdleParams;
+use codex_app_server_protocol::ThreadCompactIfIdleResponse;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadDeleteParams;
@@ -2249,6 +2251,19 @@ impl AppServerSession {
             .await
             .wrap_err("thread/compact/start failed in TUI")?;
         Ok(())
+    }
+
+    pub(crate) async fn thread_compact_if_idle(
+        &mut self,
+        params: ThreadCompactIfIdleParams,
+    ) -> Result<String> {
+        let request_id = self.next_request_id();
+        let response: ThreadCompactIfIdleResponse = self
+            .request_handle
+            .request_typed(ClientRequest::ThreadCompactIfIdle { request_id, params })
+            .await
+            .wrap_err("thread/compact/ifIdle failed in TUI")?;
+        Ok(response.turn_id)
     }
 
     pub(crate) async fn thread_shell_command(

@@ -14,6 +14,7 @@ use crate::session::session::Session;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use codex_analytics::CompactionPhase;
+use codex_analytics::CompactionReason;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_otel::auth_storage::AuthStorageOriginator;
@@ -136,6 +137,7 @@ pub(super) async fn maybe_start(
             task_step,
             cutoff_world_state,
             phase,
+            CompactionReason::ContextLimit,
             prepared_input,
             &shutdown_cancellation,
         )

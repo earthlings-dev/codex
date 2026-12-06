@@ -274,6 +274,7 @@ pub(crate) use submission::Submission;
 use submission::SubmissionOp;
 mod cloud_plugins;
 mod input_queue;
+pub(crate) mod input_wait_compaction;
 mod mcp;
 mod mcp_prewarm;
 mod mcp_refresh;
@@ -3711,18 +3712,19 @@ impl Session {
         let _elicitation = self.services.elicitations.register();
         let sub_id = turn_context.sub_id.clone();
         let (tx_response, rx_response) = oneshot::channel();
+        let (tx_compaction, rx_compaction) = oneshot::channel();
         let event_id = sub_id.clone();
-        let prev_entry = {
+        let replaced_pending_input = {
             let mut active = self.active_turn.lock().await;
             match active.as_mut() {
                 Some(at) => {
                     let mut ts = at.turn_state.lock().await;
-                    ts.insert_pending_user_input(sub_id, tx_response)
+                    ts.insert_pending_user_input(sub_id, tx_response, tx_compaction)
                 }
-                None => None,
+                None => false,
             }
         };
-        if prev_entry.is_some() {
+        if replaced_pending_input {
             warn!("Overwriting existing pending user input for sub_id: {event_id}");
         }
 
@@ -3738,7 +3740,7 @@ impl Session {
             .mark_user_input_requested_during_turn();
         let _user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, event).await;
-        rx_response.await.ok()
+        input_wait_compaction::wait_for_input(rx_response, rx_compaction).await
     }
 
     #[expect(

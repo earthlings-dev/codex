@@ -35,6 +35,7 @@ use codex_app_server_protocol::PluginUninstallResponse;
 use codex_app_server_protocol::RequestId as AppServerRequestId;
 use codex_app_server_protocol::SkillsListResponse;
 use codex_app_server_protocol::Thread;
+use codex_app_server_protocol::ThreadCompactIfIdleParams;
 use codex_app_server_protocol::ThreadGoalStatus;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_connectors::AppInfo;
@@ -2019,6 +2020,12 @@ pub(crate) enum AppEvent {
     KeymapCleared {
         context: String,
         action: String,
+    },
+
+    /// Recheck the displayed thread just before the end of its prompt cache window.
+    IdleCompactionDue {
+        thread_id: ThreadId,
+        params: ThreadCompactIfIdleParams,
     },
 
     /// Generate a recap for the displayed idle thread at the user's request.

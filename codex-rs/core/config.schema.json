@@ -1607,6 +1607,10 @@
           ],
           "description": "Deprecated: `friendly` and `pragmatic` no longer select a style."
         },
+        "plan_mode_model": {
+          "description": "Model to select when the TUI switches to Plan mode. When unset, use the Plan preset's model selection.",
+          "type": "string"
+        },
         "plan_mode_reasoning_effort": {
           "$ref": "#/definitions/ReasoningEffort"
         },
@@ -9225,6 +9229,10 @@
         }
       ],
       "description": "Deprecated: `friendly` and `pragmatic` no longer select a style."
+    },
+    "plan_mode_model": {
+      "description": "Model to select when the TUI switches to Plan mode. When unset, use the Plan preset's model selection.",
+      "type": "string"
     },
     "plan_mode_reasoning_effort": {
       "$ref": "#/definitions/ReasoningEffort"

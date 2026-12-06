@@ -1143,14 +1143,21 @@ impl App {
         }
         self.track_side_chat_title(thread_id, &notification);
         self.notice_sidebar_file_item(thread_id, &notification);
-        if self.current_displayed_thread_id() == Some(thread_id)
-            && let ServerNotification::TurnCompleted(notification) = &notification
-        {
-            let now = Instant::now();
-
-            self.recap
-                .note_turn_finished(&notification.turn.status, now);
-            self.schedule_recap_check(thread_id, now);
+        if self.current_displayed_thread_id() == Some(thread_id) {
+            match &notification {
+                ServerNotification::TurnStarted(notification) => {
+                    self.note_idle_compaction_turn_started(thread_id, &notification.turn);
+                }
+                ServerNotification::TurnCompleted(notification) => {
+                    let now = Instant::now();
+                    if !self.observe_idle_compaction_turn(thread_id, &notification.turn) {
+                        self.recap
+                            .note_turn_finished(&notification.turn.status, now);
+                    }
+                    self.schedule_recap_check(thread_id, now);
+                }
+                _ => {}
+            }
         }
         let misalignment_policy_violation =
             match &notification {
@@ -1483,6 +1490,11 @@ impl App {
         thread_id: ThreadId,
         request: ServerRequest,
     ) -> Result<()> {
+        if self.current_displayed_thread_id() == Some(thread_id)
+            && let ServerRequest::ToolRequestUserInput { params, .. } = &request
+        {
+            self.schedule_compaction_for_input_wait(thread_id, &params.turn_id);
+        }
         let inactive_interactive_request = if self.active_thread_id != Some(thread_id) {
             self.interactive_request_for_thread_request(thread_id, &request)
                 .await?

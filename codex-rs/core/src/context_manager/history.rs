@@ -900,6 +900,13 @@ impl ContextManager {
         self.history_version
     }
 
+    /// Limit the compaction input without changing the generation used to validate the live prefix.
+    pub(crate) fn compaction_prefix_snapshot(&self, len: usize) -> Self {
+        let mut snapshot = self.clone();
+        Arc::make_mut(&mut snapshot.items).truncate(len);
+        snapshot
+    }
+
     pub(crate) fn input_sequence(&self) -> u64 {
         self.sampling.last_sequence
     }

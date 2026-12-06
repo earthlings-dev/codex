@@ -1,0 +1,202 @@
+//! Compacts history before a turn while its `request_user_input` is outstanding.
+//! The tool owns the response receiver and keeps the active turn and all its items intact.
+
+use std::sync::Arc;
+
+use codex_analytics::CompactionPhase;
+use codex_analytics::CompactionReason;
+use codex_analytics::CompactionTrigger;
+use codex_model_provider::RemoteCompactionSupport;
+use codex_protocol::error::Result as CodexResult;
+use codex_protocol::protocol::IDLE_COMPACTION_CONTEXT_REMAINING_PERCENT;
+use tokio::sync::oneshot;
+
+use super::CompactionPrefix;
+use super::Session;
+use super::step_context::StepContext;
+use crate::compact_remote_v2::BackgroundCompactionCandidate;
+use crate::compact_remote_v2::capture_background_input;
+use crate::compact_remote_v2::install_input_wait_compaction;
+use crate::compact_remote_v2::run_background_compaction;
+use crate::hook_runtime::PreCompactHookOutcome;
+use crate::hook_runtime::run_post_compact_hooks;
+use crate::hook_runtime::run_pre_compact_hooks;
+use crate::state::AcceptedUserInputResponse;
+use crate::state::ActiveTurn;
+use crate::state::TaskKind;
+use crate::tasks::CompactTask;
+
+pub(crate) struct InputWaitCompaction {
+    session: Arc<Session>,
+    step: Arc<StepContext>,
+    prefix: CompactionPrefix,
+    deadline: CompactTask,
+}
+
+impl Session {
+    pub(crate) async fn capture_compaction_prefix_at_turn_start(&self) -> CompactionPrefix {
+        let state = self.state.lock().await;
+        CompactionPrefix {
+            generation: state.history.history_version(),
+            len: state.history.annotated_items().len(),
+            auth_owner: self.services.model_client.auth_owner(),
+        }
+    }
+
+    pub(crate) async fn idle_compaction_context_eligible(&self) -> bool {
+        self.token_usage_info().await.is_some_and(|usage| {
+            usage.model_context_window.is_some_and(|window| {
+                usage
+                    .last_token_usage
+                    .percent_of_context_window_remaining(window)
+                    < IDLE_COMPACTION_CONTEXT_REMAINING_PERCENT
+            })
+        })
+    }
+}
+
+pub(super) async fn notify_pending_question(
+    session: &Arc<Session>,
+    active: &ActiveTurn,
+    expected_turn: &str,
+    expected_model: &str,
+    deadline: CompactTask,
+) {
+    let Some(task) = active
+        .task
+        .as_ref()
+        .filter(|task| task.kind == TaskKind::Regular && task.turn_context.sub_id == expected_turn)
+    else {
+        return;
+    };
+    if task.turn_context.provider.capabilities().remote_compaction != RemoteCompactionSupport::V2 {
+        return;
+    }
+    let mut state = active.turn_state.lock().await;
+    let (Some(step), Some(prefix)) = (
+        state.last_known_step_context.clone(),
+        state.history_before_turn.clone(),
+    ) else {
+        return;
+    };
+    if prefix.len == 0 || step.settings.model_info.slug != expected_model {
+        return;
+    }
+    if let Some(sender) = state.take_user_input_compaction(expected_turn) {
+        let _ = sender.send(InputWaitCompaction {
+            session: Arc::clone(session),
+            step,
+            prefix,
+            deadline,
+        });
+    }
+}
+
+pub(super) async fn wait_for_input(
+    mut answer: oneshot::Receiver<AcceptedUserInputResponse>,
+    compaction: oneshot::Receiver<InputWaitCompaction>,
+) -> Option<AcceptedUserInputResponse> {
+    let request = tokio::select! {
+        biased;
+        response = &mut answer => return response.ok(),
+        request = compaction => request.ok(),
+    };
+    if let Some(request) = request {
+        let prepared = tokio::select! {
+            biased;
+            response = &mut answer => return response.ok(),
+            candidate = prepare(&request.session, &request) => candidate,
+        };
+        // Once installation starts, finish publishing it before allowing the tool
+        // to return an answer and the turn to sample again. The live suffix contains
+        // the original question's tool call so the answer remains paired with it.
+        match prepared {
+            Ok(Some(candidate)) => {
+                if let Err(error) = install(&request.session, &request, candidate).await {
+                    tracing::debug!(%error, "could not install compaction while waiting for input");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => tracing::debug!(%error, "could not compact while waiting for input"),
+        }
+    }
+    answer.await.ok()
+}
+
+async fn prepare(
+    sess: &Arc<Session>,
+    request: &InputWaitCompaction,
+) -> CodexResult<Option<BackgroundCompactionCandidate>> {
+    if !request.deadline.before_deadline() || !sess.idle_compaction_context_eligible().await {
+        return Ok(None);
+    }
+    let InputWaitCompaction {
+        step,
+        prefix,
+        deadline,
+        ..
+    } = request;
+    if matches!(
+        run_pre_compact_hooks(sess, &step.turn, CompactionTrigger::Auto).await,
+        PreCompactHookOutcome::Stopped
+    ) {
+        return Ok(None);
+    }
+    let (snapshot, window) = {
+        let state = sess.state.lock().await;
+        if state.history.history_version() != prefix.generation
+            || state.history.annotated_items().len() < prefix.len
+            || sess.services.model_client.auth_owner() != prefix.auth_owner
+        {
+            return Ok(None);
+        }
+        (
+            state.history.compaction_prefix_snapshot(prefix.len),
+            sess.current_window_from_state(&state),
+        )
+    };
+    let instructions = sess.get_prompt_base_instructions().await;
+    let world_state = Arc::new(
+        sess.build_world_state_for_step(step, /*new_window*/ false)
+            .await?,
+    );
+    let input = capture_background_input(
+        sess,
+        step,
+        snapshot,
+        instructions,
+        /*turn_state*/ None,
+        prefix.auth_owner.clone(),
+        window,
+    )
+    .await;
+    if !deadline.before_deadline() {
+        return Ok(None);
+    }
+    let cancellation = super::async_compaction::shutdown_cancellation(sess).await;
+    run_background_compaction(
+        sess,
+        Arc::clone(step),
+        world_state,
+        CompactionPhase::MidTurn,
+        CompactionReason::IdleCacheWindow,
+        input,
+        &cancellation,
+    )
+    .await
+    .map(Some)
+}
+
+async fn install(
+    sess: &Arc<Session>,
+    request: &InputWaitCompaction,
+    candidate: BackgroundCompactionCandidate,
+) -> CodexResult<()> {
+    if sess.idle_compaction_context_eligible().await
+        && install_input_wait_compaction(sess, &request.step, candidate).await?
+    {
+        // The hook can report its outcome without cancelling the outstanding input request.
+        let _ = run_post_compact_hooks(sess, &request.step.turn, CompactionTrigger::Auto).await;
+    }
+    Ok(())
+}

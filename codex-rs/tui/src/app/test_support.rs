@@ -170,6 +170,7 @@ pub(crate) async fn make_test_app() -> Box<App> {
         active_mcp_login_ids: HashMap::new(),
         pending_plugin_enabled_writes: HashMap::new(),
         pending_hook_enabled_writes: HashMap::new(),
+        idle_compaction: Default::default(),
         recap: recap::RecapState::default(),
         _test_codex_home: test_codex_home,
     })

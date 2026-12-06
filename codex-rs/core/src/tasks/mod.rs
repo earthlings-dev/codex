@@ -309,15 +309,36 @@ impl Session {
         self.start_task(turn_context, input, task).await
     }
 
-    #[expect(
-        clippy::await_holding_invalid_type,
-        reason = "register the turn and its pending input atomically with the suspension fence"
-    )]
     pub(crate) async fn start_task<T: SessionTask>(
         self: &Arc<Self>,
         turn_context: Arc<TurnContext>,
         input: Vec<TurnInput>,
         task: T,
+    ) -> TurnInputSubmission {
+        self.register_task(turn_context, input, task, /*reservation*/ None)
+            .await
+    }
+
+    pub(crate) async fn start_reserved_task<T: SessionTask>(
+        self: &Arc<Self>,
+        turn_context: Arc<TurnContext>,
+        reservation: &Arc<Mutex<TurnState>>,
+        task: T,
+    ) -> TurnInputSubmission {
+        self.register_task(turn_context, Vec::new(), task, Some(reservation))
+            .await
+    }
+
+    #[expect(
+        clippy::await_holding_invalid_type,
+        reason = "register the turn and its pending input atomically with the suspension fence"
+    )]
+    async fn register_task<T: SessionTask>(
+        self: &Arc<Self>,
+        turn_context: Arc<TurnContext>,
+        input: Vec<TurnInput>,
+        task: T,
+        reservation: Option<&Arc<Mutex<TurnState>>>,
     ) -> TurnInputSubmission {
         self.activate_plugin_selection(&turn_context).await;
         // Inherited or recovered roots are applied before task start. Otherwise this
@@ -353,6 +374,15 @@ impl Session {
                     reason: NotSubmittedReason::ServerDraining,
                 };
             }
+            if let Some(reservation) = reservation
+                && !active
+                    .as_ref()
+                    .is_some_and(|turn| Arc::ptr_eq(&turn.turn_state, reservation))
+            {
+                return TurnInputSubmission::NotSubmitted {
+                    reason: NotSubmittedReason::Superseded,
+                };
+            }
             let turn = active.get_or_insert_with(ActiveTurn::default);
             if turn.turn_id.is_some() || turn.task.is_some() || turn.finishing.is_some() {
                 return TurnInputSubmission::NotSubmitted {
@@ -364,7 +394,16 @@ impl Session {
             turn.finishing = None;
             Arc::clone(&turn.turn_state)
         };
-        turn_state.lock().await.token_usage_at_turn_start = token_usage_at_turn_start.clone();
+        let history_before_turn = if task_kind == TaskKind::Regular {
+            Some(self.capture_compaction_prefix_at_turn_start().await)
+        } else {
+            None
+        };
+        {
+            let mut state = turn_state.lock().await;
+            state.token_usage_at_turn_start = token_usage_at_turn_start.clone();
+            state.history_before_turn = history_before_turn;
+        }
         self.emit_turn_start_lifecycle(
             turn_context.as_ref(),
             Some(&token_usage_at_turn_start),

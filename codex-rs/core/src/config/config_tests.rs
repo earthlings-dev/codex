@@ -254,6 +254,33 @@ async fn load_config_applies_optional_mcp_startup_grace() -> std::io::Result<()>
 }
 
 #[tokio::test]
+async fn load_config_resolves_plan_mode_model() -> anyhow::Result<()> {
+    let codex_home = tempdir()?;
+    let config = Config::load_from_base_config_with_overrides(
+        toml::from_str(
+            r#"
+model = "default-model"
+model_reasoning_effort = "xhigh"
+plan_mode_model = "planning-model"
+plan_mode_reasoning_effort = "max"
+"#,
+        )?,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+
+    assert_eq!(config.model.as_deref(), Some("default-model"));
+    assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::XHigh));
+    assert_eq!(config.plan_mode_model.as_deref(), Some("planning-model"));
+    assert_eq!(
+        config.plan_mode_reasoning_effort,
+        Some(ReasoningEffort::Max)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn load_config_resolves_thread_unload_delay() -> anyhow::Result<()> {
     let codex_home = tempdir()?;
     for (toml, seconds) in [
