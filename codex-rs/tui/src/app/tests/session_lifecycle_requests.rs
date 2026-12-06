@@ -3006,7 +3006,11 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
 
 #[tokio::test]
 async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths() -> Result<()> {
-    boxed_future!(check_local_daemon_mcp_approval_lifecycle("", AppToolApproval::Prompt)).await
+    boxed_future!(check_local_daemon_mcp_approval_lifecycle(
+        "",
+        AppToolApproval::Prompt
+    ))
+    .await
 }
 
 #[tokio::test]
@@ -3029,7 +3033,9 @@ async fn check_local_daemon_mcp_approval_lifecycle(
     app.config.sqlite = SqliteConfig::new_for_testing(codex_home.path().abs());
     std::fs::write(
         codex_home.path().join("config.toml"),
-        format!("web_search = \"disabled\"\n[desktop]\ngit-worktree-root = 'relative'\n{config_suffix}"),
+        format!(
+            "web_search = \"disabled\"\n[desktop]\ngit-worktree-root = 'relative'\n{config_suffix}"
+        ),
     )?;
     app.config.tui_peer_message_approval_mode = ConfigBuilder::default()
         .codex_home(codex_home.path().to_path_buf())

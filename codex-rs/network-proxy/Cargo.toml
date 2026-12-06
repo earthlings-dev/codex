@@ -55,7 +55,7 @@ rama-tcp = { version = "0.3.0" }
 rama-tls = { version = "0.3.0" }
 rama-tls-rustls = { version = "0.3.0", features = ["http"] }
 rustls-native-certs = { workspace = true }
-rustls-pki-types = { version = "1.15.1" }
+rustls-pki-types = { version = "1.16.0" }
 rcgen = { workspace = true, features = ["x509-parser"] }
 sha2 = { workspace = true }
 

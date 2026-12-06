@@ -305,7 +305,9 @@ impl Service<Request<Body>> for UpstreamClient {
                     "HTTP upstream response headers failed (target={authority}, elapsed_ms={})",
                     request_started_at.elapsed().as_millis()
                 );
-                Err(err.context("HTTP upstream request failed").into_opaque_error())
+                Err(err
+                    .context("HTTP upstream request failed")
+                    .into_opaque_error())
             }
         }
     }

@@ -105,8 +105,9 @@ pub async fn run_socks5_with_std_listener(
     enable_socks5_udp: bool,
     guard: ShutdownGuard,
 ) -> Result<()> {
-    let listener = TcpListener::try_from_std_tcp_listener(listener, Executor::graceful(guard.clone()))
-        .context("convert std listener to SOCKS5 proxy listener")?;
+    let listener =
+        TcpListener::try_from_std_tcp_listener(listener, Executor::graceful(guard.clone()))
+            .context("convert std listener to SOCKS5 proxy listener")?;
     run_socks5_with_listener(
         state,
         listener,
@@ -146,13 +147,14 @@ async fn run_socks5_with_listener(
 
     listener
         .serve(
-            AddInputExtensionLayer::new(ConnectionExecutor(Executor::graceful(guard)))
-                .into_layer(CancelOnShutdown::new(socks5_proxy_service(
+            AddInputExtensionLayer::new(ConnectionExecutor(Executor::graceful(guard))).into_layer(
+                CancelOnShutdown::new(socks5_proxy_service(
                     state,
                     policy_decider,
                     environment_id,
                     enable_socks5_udp,
-                ))),
+                )),
+            ),
         )
         .await;
     Ok(())

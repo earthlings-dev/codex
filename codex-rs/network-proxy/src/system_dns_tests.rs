@@ -8,8 +8,8 @@ use rama_core::extensions::ExtensionsRef;
 use rama_net::address::Host;
 use rama_net::address::HostWithPort;
 use rama_net::address::ProxyAddress;
-use rama_net::stream::Socket;
 use rama_net::client::Request;
+use rama_net::stream::Socket;
 use std::sync::Arc;
 use tokio::net::TcpListener;
 
@@ -17,8 +17,12 @@ use tokio::net::TcpListener;
 async fn native_resolution_supports_both_address_families() {
     let domain: Domain = "localhost".parse().expect("valid domain");
     let (ipv4, ipv6) = tokio::join!(
-        SystemDnsResolver.lookup_ipv4(domain.clone()).try_collect::<Vec<_>>(),
-        SystemDnsResolver.lookup_ipv6(domain).try_collect::<Vec<_>>(),
+        SystemDnsResolver
+            .lookup_ipv4(domain.clone())
+            .try_collect::<Vec<_>>(),
+        SystemDnsResolver
+            .lookup_ipv6(domain)
+            .try_collect::<Vec<_>>(),
     );
 
     assert_eq!(

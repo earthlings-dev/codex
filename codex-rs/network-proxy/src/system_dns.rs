@@ -27,10 +27,7 @@ pub(crate) struct SystemDnsResolver;
 impl DnsAddressResolver for SystemDnsResolver {
     type Error = io::Error;
 
-    fn lookup_ipv4(
-        &self,
-        domain: Domain,
-    ) -> impl Stream<Item = io::Result<Ipv4Addr>> + Send + '_ {
+    fn lookup_ipv4(&self, domain: Domain) -> impl Stream<Item = io::Result<Ipv4Addr>> + Send + '_ {
         stream::once(async move {
             let addresses = lookup_host((domain.as_str().to_owned(), 0)).await?;
             Ok::<_, io::Error>(stream::iter(addresses.filter_map(|addr| match addr.ip() {
@@ -41,10 +38,7 @@ impl DnsAddressResolver for SystemDnsResolver {
         .try_flatten()
     }
 
-    fn lookup_ipv6(
-        &self,
-        domain: Domain,
-    ) -> impl Stream<Item = io::Result<Ipv6Addr>> + Send + '_ {
+    fn lookup_ipv6(&self, domain: Domain) -> impl Stream<Item = io::Result<Ipv6Addr>> + Send + '_ {
         stream::once(async move {
             let addresses = lookup_host((domain.as_str().to_owned(), 0)).await?;
             Ok::<_, io::Error>(stream::iter(addresses.filter_map(|addr| match addr.ip() {
@@ -59,10 +53,7 @@ impl DnsAddressResolver for SystemDnsResolver {
 impl DnsTxtResolver for SystemDnsResolver {
     type Error = io::Error;
 
-    fn lookup_txt(
-        &self,
-        _domain: Domain,
-    ) -> impl Stream<Item = io::Result<Bytes>> + Send + '_ {
+    fn lookup_txt(&self, _domain: Domain) -> impl Stream<Item = io::Result<Bytes>> + Send + '_ {
         // TCP connectors only need address lookups. Do not silently fall back to
         // a resolver with different DNS routing for unsupported record types.
         stream::once(std::future::ready(Err(io::Error::new(

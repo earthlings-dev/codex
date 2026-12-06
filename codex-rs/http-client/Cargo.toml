@@ -9,7 +9,7 @@ bytes = { workspace = true }
 codex-utils-rustls-provider = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
-http-body = "1.0.1"
+http-body = "1.1.0"
 httpdate = { workspace = true }
 native-tls = "0.2"
 opentelemetry = { workspace = true }
@@ -32,8 +32,8 @@ zstd = { workspace = true }
 system-configuration = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-curl = { version = "0.4.50", features = ["static-curl", "ntlm"] }
-rustls-platform-verifier = "0.7.0"
+curl = { version = "0.4.51", features = ["static-curl", "ntlm"] }
+rustls-platform-verifier = "0.7.1"
 socket2 = "0.6"
 tokio = { workspace = true, features = ["io-util", "net"] }
 tokio-rustls = { workspace = true }

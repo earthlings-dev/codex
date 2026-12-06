@@ -131,8 +131,9 @@ pub async fn run_http_proxy_with_std_listener(
     environment_id: Option<String>,
     guard: ShutdownGuard,
 ) -> Result<()> {
-    let listener = TcpListener::try_from_std_tcp_listener(listener, Executor::graceful(guard.clone()))
-        .context("convert std listener to HTTP proxy listener")?;
+    let listener =
+        TcpListener::try_from_std_tcp_listener(listener, Executor::graceful(guard.clone()))
+            .context("convert std listener to HTTP proxy listener")?;
     run_http_proxy_with_listener(state, listener, policy_decider, environment_id, guard).await
 }
 
@@ -151,10 +152,9 @@ async fn run_http_proxy_with_listener(
 
     listener
         .serve(
-            AddInputExtensionLayer::new(ConnectionExecutor(Executor::graceful(guard)))
-                .into_layer(CancelOnShutdown::new(http_proxy_service(
-                    state, policy_decider, environment_id,
-                ))),
+            AddInputExtensionLayer::new(ConnectionExecutor(Executor::graceful(guard))).into_layer(
+                CancelOnShutdown::new(http_proxy_service(state, policy_decider, environment_id)),
+            ),
         )
         .await;
     Ok(())
@@ -430,9 +430,7 @@ async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
                 Ok((crate::brokered_tunnel::TunnelProtocol::Http, stream)) => {
                     mitm::mitm_stream(stream, Protocol::HTTP)
                         .await
-                        .map_err(|err| {
-                            opaque_error(format!("HTTP tunnel error: {err}"))
-                        })
+                        .map_err(|err| opaque_error(format!("HTTP tunnel error: {err}")))
                 }
                 Ok((crate::brokered_tunnel::TunnelProtocol::Opaque, stream)) => {
                     if mode == NetworkMode::Limited {
@@ -443,9 +441,7 @@ async fn http_connect_proxy(upgraded: Upgraded) -> Result<(), Infallible> {
                         forward_connect_tunnel(stream).await
                     }
                 }
-                Err(err) => Err(opaque_error(format!(
-                    "detect tunnel protocol: {err:#}"
-                ))),
+                Err(err) => Err(opaque_error(format!("detect tunnel protocol: {err:#}"))),
             }
         }
     };
@@ -956,11 +952,7 @@ async fn http_plain_proxy(
     // Evaluate the original Authorization header before replacing brokered dummy credentials.
     // Otherwise an unhooked provider alias can receive the real credential without hook policy.
     let origin = crate::mitm_hook::MitmHookOrigin {
-        scheme: req
-            .uri()
-            .scheme()
-            .cloned()
-            .unwrap_or(Protocol::HTTP),
+        scheme: req.uri().scheme().cloned().unwrap_or(Protocol::HTTP),
         port,
     };
     match app_state
