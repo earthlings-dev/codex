@@ -1,5 +1,6 @@
 //! Exercises sampling through JSON-RPC, including cache identity and cleanup.
 
+use anyhow::Context;
 use anyhow::Result;
 use app_test_support::MockResponsesConfig;
 use app_test_support::TestAppServer;
@@ -106,8 +107,14 @@ async fn client_with_effort_updates(
         config.disable_feature(Feature::ReasoningEffortOverride)
     };
     config.with_extra_config(extra_config).write(home.path())?;
+    let fixture_home = home.path().to_str().context("test home must be UTF-8")?;
     TestAppServer::builder()
         .with_codex_home(home.path())
+        // Sampled context should reflect the fixture's skills, not the developer's catalog.
+        .with_env_overrides(&[
+            ("HOME", Some(fixture_home)),
+            ("USERPROFILE", Some(fixture_home)),
+        ])
         .build_initialized_with_timeout(WAIT)
         .await
 }

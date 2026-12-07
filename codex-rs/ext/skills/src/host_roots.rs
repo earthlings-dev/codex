@@ -64,19 +64,21 @@ pub(crate) async fn resolve_skill_roots<'a>(
     config_layer_stack: &ConfigLayerStack,
     cwd: &AbsolutePathBuf,
     project_markers: Option<&dyn EnvironmentAccess>,
+    user_home_override: Option<&AbsolutePathBuf>,
     plugin_skill_roots: Vec<PluginSkillRoot>,
     extra_skill_roots: Vec<AbsolutePathBuf>,
     empty_remote_roots: Option<&Mutex<EmptyRemoteRootsCache>>,
 ) -> Vec<HostSkillRoot<'a>> {
-    let home_dir =
-        home_dir().and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path).ok());
+    let user_home = user_home_override.cloned().or_else(|| {
+        home_dir().and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path).ok())
+    });
     resolve_skill_roots_with_home_dir(
         repository_file_system,
         host,
         config_layer_stack,
         cwd,
         project_markers,
-        home_dir.as_ref(),
+        user_home.as_ref(),
         plugin_skill_roots,
         extra_skill_roots,
         empty_remote_roots,

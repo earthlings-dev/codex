@@ -178,7 +178,7 @@ members = [
     "plugin-archive-verification",
     "model-provider",
 ]
-resolver = "2"
+resolver = "3"
 
 [workspace.package]
 version = "0.174.0"
@@ -368,31 +368,31 @@ age = "0.12.1"
 ansi-to-tui = "8.0.1"
 anyhow = "1"
 arboard = { version = "3", features = ["wayland-data-control"] }
-arc-swap = "1.9.0"
+arc-swap = "1.9.5"
 assert_cmd = "2"
 assert_matches = "1.5.0"
-async-channel = "2.3.1"
+async-channel = "2.5.0"
 async-io = "2.6.0"
 async-stream = "0.3.6"
 aws-config = "1"
 aws-credential-types = "1"
-aws-lc-rs = "1.18.1"
+aws-lc-rs = "1.19.0"
 aws-sigv4 = "1"
 aws-smithy-runtime-api = { version = "1", features = ["client", "http-1x"] }
 aws-smithy-types = { version = "1", features = ["http-body-1-x"] }
 aws-types = "1"
 axum = { version = "0.8", default-features = false }
 base64 = "0.22.1"
-bitflags = "2.13.1"
-blake3 = "1.8.2"
+bitflags = "2.13.2"
+blake3 = "=1.8.2"
 bm25 = "2.3.2"
-bytes = "1.10.1"
+bytes = "1.12.2"
 caseless = "0.2.2"
 chardetng = "0.1.17"
-chrono = "0.4.43"
+chrono = "0.4.45"
 clap = "4"
 clap_complete = "4"
-clatter = { version = "2.2.0", default-features = false, features = [
+clatter = { version = "2.3.0", default-features = false, features = [
     "alloc",
     "getrandom",
     "use-25519",
@@ -400,9 +400,9 @@ clatter = { version = "2.2.0", default-features = false, features = [
     "use-rust-crypto-ml-kem",
     "use-sha",
 ] }
-color-eyre = "0.6.3"
+color-eyre = "0.6.5"
 constant_time_eq = "0.3.1"
-crossbeam-channel = "0.5.15"
+crossbeam-channel = "0.5.17"
 crypto_box = { version = "0.9.1", features = ["seal"] }
 crossterm = "0.29.0"
 ctor = "0.6.3"
@@ -413,65 +413,65 @@ dirs = "6"
 divan = "0.1.21"
 dns-lookup = "3.0.1"
 dotenvy = "0.15.7"
-dunce = "1.0.4"
+dunce = "1.0.5"
 ed25519-dalek = { version = "2.2.0", features = ["pkcs8"] }
-encoding_rs = "0.8.35"
+encoding_rs = "0.8.44"
 eventsource-stream = "0.2.3"
 file-id = "0.2.3"
-flate2 = "1.1.8"
+flate2 = "1.1.11"
 futures = { version = "0.3", default-features = false }
 gethostname = "1.1.0"
 gix = { version = "0.89.0", default-features = false, features = ["sha1"] }
-gix-url = "0.40.0"
+gix-url = "0.40.1"
 glob = "0.3"
 globset = "0.4"
 hex = "0.4.3"
 hmac = "0.12.1"
-http = "1.3.1"
+http = "1.6.0"
 httpdate = "1.0.3"
-hyper = { version = "1.8.1", features = ["http2", "server"] }
-hyper-util = { version = "0.1.20", features = ["tokio"] }
-iana-time-zone = "0.1.64"
-icu_decimal = "2.1"
-icu_locale_core = "2.1"
-icu_provider = { version = "2.1", features = ["sync"] }
-icu_properties = "2.2"
-ignore = "0.4.30"
-image = { version = "^0.25.9", default-features = false }
+hyper = { version = "1.13.0", features = ["http2", "server"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+iana-time-zone = "0.1.65"
+icu_decimal = "2.4"
+icu_locale_core = "2.4"
+icu_provider = { version = "2.4", features = ["sync"] }
+icu_properties = "2.4"
+ignore = "0.4.35"
+image = { version = "=0.25.9", default-features = false }
 include_dir = "0.7.4"
-indexmap = "2.12.0"
-insta = "1.46.3"
-inventory = "0.3.19"
+indexmap = "2.14.2"
+insta = "1.49.0"
+inventory = "0.3.25"
 itertools = "0.14.0"
 jsonptr = { version = "0.7.1", default-features = false }
 jsonwebtoken = "9.3.1"
 keyring = { version = "3.6", default-features = false }
-landlock = "0.4.4"
+landlock = "0.4.8"
 lazy_static = "1"
-libc = "0.2.182"
+libc = "0.2.191"
 # Keep SQLx's bundled SQLite on a version containing the WAL-reset corruption fix:
 # https://www.sqlite.org/wal.html#the_wal_reset_bug
 # SQLite 3.54 also fixes RUSTSEC-2026-0459 when opening a database with a WAL.
 libsqlite3-sys = { version = "0.39.1", default-features = false }
 linkify = "0.11"
 log = "0.4"
-lru = "0.18.2"
+lru = "0.18.5"
 maplit = "1.0.2"
-memchr = "2.7.6"
+memchr = "2.8.4"
 mime_guess = "2.0.5"
-multimap = "0.10.0"
+multimap = "0.10.1"
 mxc-sdk = { git = "https://github.com/microsoft/mxc", rev = "c66201839d63cae2239db5e92f1f1d6076cf5181" }
-notify = "8.2.0"
+notify = "8.2.2"
 nucleo = { git = "https://github.com/helix-editor/nucleo.git", rev = "4253de9faabb4e5c6d81d946a5e35a90f87347ee" }
-once_cell = "1.20.2"
+once_cell = "1.21.4"
 openssl-sys = "*"
 opentelemetry = "0.31.0"
-opentelemetry-appender-tracing = "0.31.0"
-opentelemetry-otlp = "0.31.0"
+opentelemetry-appender-tracing = "0.31.1"
+opentelemetry-otlp = "0.31.1"
 opentelemetry-semantic-conventions = "0.31.0"
 opentelemetry_sdk = "0.31.0"
-os_info = "3.12.0"
-owo-colors = "4.3.0"
+os_info = "3.15.0"
+owo-colors = "4.4.2"
 pathdiff = "0.2"
 portable-pty = "0.9.0"
 predicates = "3"
@@ -486,24 +486,24 @@ ratatui = { version = "0.30.2", default-features = false, features = [
     "underline-color",
 ] }
 ratatui-macros = "0.7.2"
-rcgen = { version = "0.14.7", default-features = false, features = [
+rcgen = { version = "0.14.11", default-features = false, features = [
     "aws_lc_rs",
     "pem",
 ] }
-regex = "1.12.3"
-regex-automata = { version = "0.4.13", default-features = false, features = ["std", "syntax", "unicode", "nfa-pikevm"] }
-regex-lite = "0.1.8"
-regex-syntax = "0.8.8"
+regex = "1.13.2"
+regex-automata = { version = "0.4.19", default-features = false, features = ["std", "syntax", "unicode", "nfa-pikevm"] }
+regex-lite = "0.1.9"
+regex-syntax = "0.8.12"
 reqwest = { version = "0.12", features = ["cookies"] }
 rmcp = { git = "https://github.com/modelcontextprotocol/rust-sdk", rev = "b11a40d889e022087d7f2b8cd23aa28e19ceaf5b", version = "=3.6.0", default-features = false }
 runfiles = { git = "https://github.com/dzbarsky/rules_rust", rev = "b56cbaa8465e74127f1ea216f813cd377295ad81" }
-rustix = { version = "1.1.4", features = ["net"] }
-rustls = { version = "0.23.46", default-features = false, features = [
+rustix = { version = "1.1.6", features = ["net"] }
+rustls = { version = "0.23.48", default-features = false, features = [
     "aws_lc_rs",
     "std",
 ] }
-rustls-native-certs = "0.8.3"
-rustls-pki-types = "1.14.0"
+rustls-native-certs = "0.8.5"
+rustls-pki-types = "1.16.0"
 schemars = "0.8.22"
 seccompiler = "0.5.0"
 semver = "1.0"
@@ -511,17 +511,17 @@ serde = { version = "1", features = ["rc"] }
 serde_ignored = "0.1.14"
 serde_json = "1"
 serde_path_to_error = "0.1.20"
-serde_with = "3.17"
+serde_with = "3.25"
 serde_yaml = "0.9"
-serial_test = "3.2.0"
-sha1 = "0.10.6"
+serial_test = "3.5.0"
+sha1 = "0.10.7"
 scopeguard = "1.2.0"
 sha2 = "0.10"
 shlex = "1.3.0"
 signal-hook = "0.3.18"
 similar = "2.7.0"
 spiffe = { version = "0.18.0", default-features = false, features = ["transport-grpc"] }
-symphonia = { version = "0.6.0", default-features = false, features = [
+symphonia = { version = "0.6.1", default-features = false, features = [
     "isomp4",
     "mkv",
     "mp3",
@@ -536,14 +536,13 @@ sqlx = { version = "=0.9.0", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls",
     "sqlite-bundled",
-    "time",
     "uuid",
 ] }
 # Derives and migration embedding do not need query macros or a host SQLite driver.
 sqlx-macros = { version = "=0.9.0", default-features = false, features = ["derive", "migrate"] }
 # Preserve the target driver's query-description support without building it on the host.
 sqlx-sqlite = { version = "=0.9.0", default-features = false, features = ["offline"] }
-starlark = { version = "0.14.2", default-features = false }
+starlark = { version = "0.14.3", default-features = false }
 string_cache = "0.11"
 strum = "0.27.2"
 strum_macros = "0.28.0"
@@ -551,60 +550,61 @@ supports-color = "3.0.2"
 sys-locale = "0.3.2"
 system-configuration = "0.7"
 tar = { version = "=0.4.45", default-features = false }
-tempfile = "3.23.0"
-test-log = "0.2.19"
-textwrap = "0.16.2"
-thiserror = "2.0.17"
+tempfile = "3.27.0"
+test-log = "0.2.21"
+textwrap = "0.16.4"
+thiserror = "2.0.21"
 tikv-jemallocator = "=0.7.0"
-time = "0.3.47"
+time = "=0.3.47"
 tiny_http = "0.12"
 tokio = "1"
-tokio-rustls = "0.26.4"
-tokio-stream = "0.1.18"
+tokio-rustls = "0.26.6"
+tokio-stream = "0.1.19"
 tokio-test = "0.4"
 tokio-tungstenite = { version = "0.28.0", features = [
     "proxy",
     "rustls-tls-native-roots",
 ] }
-tokio-util = "0.7.18"
-toml = "0.9.5"
-toml_edit = "0.24.0"
+tokio-util = "0.7.20"
+toml = "0.9.12"
+toml_edit = "0.24.1"
 tracing = "0.1.44"
-tracing-appender = "0.2.3"
-tracing-opentelemetry = "0.32.0"
-tracing-subscriber = "0.3.22"
-tracing-test = "0.2.5"
-tonic = { version = "0.14.3", default-features = false, features = ["channel", "codegen"] }
-tonic-prost = "0.14.3"
+tracing-appender = "0.2.5"
+tracing-opentelemetry = "0.32.1"
+tracing-subscriber = "0.3.23"
+tracing-test = "0.2.6"
+tonic = { version = "0.14.9", default-features = false, features = ["channel", "codegen"] }
+tonic-prost = "0.14.9"
 tree-sitter = "0.25.10"
 tree-sitter-bash = "0.25"
 tree-sitter-powershell = "=0.26.4"
 ts-rs = "11"
 tungstenite = { version = "0.27.0", features = ["deflate", "proxy"] }
-uds_windows = "1.1.0"
+uds_windows = "1.2.1"
 unicode-bidi = "0.3.18"
 unicode-linebreak = "0.1.5"
-unicode-normalization = "0.1.25"
-unicode-segmentation = "1.12.0"
-unicode-width = "0.2"
+unicode-normalization = "0.1.26"
+unicode-segmentation = "1.13.3"
+# Ratatui 0.30.2 double-counts halfwidth sound marks with unicode-width 0.2.3.
+unicode-width = "=0.2.2"
 url = "2"
 urlencoding = "2.1"
 uuid = "1"
 v8 = "=152.2.0"
 vt100 = "0.16.2"
 vtparse = "0.6.2"
-walkdir = "2.5.0"
-webbrowser = "1.2.2"
+walkdir = "2.5.1"
+webbrowser = "1.2.8"
 which = "8"
 whoami = "1.6.1"
-wildmatch = "2.6.1"
+wildmatch = "2.7.0"
 winapi-util = "0.1.11"
 windows-sys = "0.61.2"
 winreg = "0.55.0"
-wl-clipboard-rs = "0.9.3"
+wl-clipboard-rs = "0.9.5"
 # Keep the zip 2.x feature set. In zip 9, `bzip2-rs` selects the bzip2-sys
 # backend we already build; the default selects libbz2-rs-sys instead.
-zip = { version = "9.0.0", default-features = false, features = [
+zip = { version = "9.9.0", default-features = false, features = [
     "aes-crypto",
     "bzip2-rs",
     "deflate",
@@ -615,9 +615,10 @@ zip = { version = "9.0.0", default-features = false, features = [
     "zstd",
 ] }
 zstd = "0.13"
+zune-core = "=0.5.1"
 
 wiremock = "0.6"
-zeroize = "1.8.2"
+zeroize = "1.9.2"
 
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(codex_bazel)'] }

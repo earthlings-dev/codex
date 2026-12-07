@@ -276,6 +276,7 @@ pub(crate) use submission::Submission;
 use submission::SubmissionOp;
 mod cloud_plugins;
 mod input_queue;
+pub(crate) mod input_wait_compaction;
 mod mcp;
 mod mcp_prewarm;
 mod mcp_refresh;
@@ -513,6 +514,16 @@ pub(crate) struct CompactionPrefix {
     pub(crate) generation: u64,
     pub(crate) len: usize,
     pub(crate) auth_owner: Option<AuthOwner>,
+}
+
+impl CompactionPrefix {
+    pub(crate) fn capture(history: &ContextManager, auth_owner: Option<AuthOwner>) -> Self {
+        Self {
+            generation: history.history_version(),
+            len: history.annotated_items().len(),
+            auth_owner,
+        }
+    }
 }
 
 pub(crate) enum CompactedHistoryInstallation<'a> {
@@ -3885,6 +3896,8 @@ impl Session {
         let elicitation = self.services.elicitations.register();
         let sub_id = &turn_context.sub_id;
         let (tx_response, rx_response) = oneshot::channel();
+        let (tx_compaction, rx_compaction) = oneshot::channel();
+        let answer_admitted = CancellationToken::new();
         let prompt = RequestUserInputEvent {
             call_id,
             turn_id: sub_id.clone(),
@@ -3905,6 +3918,8 @@ impl Session {
                         PendingUserInput {
                             tx_response,
                             verify_on_accept,
+                            compaction: Some(tx_compaction),
+                            answer_admitted: answer_admitted.clone(),
                         },
                     )
                 }
@@ -3921,7 +3936,9 @@ impl Session {
         let user_wait = self.start_user_wait_timing(turn_context, user_wait_owner.as_deref());
         self.send_event(turn_context, EventMsg::RequestUserInput(prompt))
             .await;
-        let mut accepted = rx_response.await.ok()?;
+        let mut accepted =
+            input_wait_compaction::wait_for_input(rx_response, rx_compaction, answer_admitted)
+                .await?;
         drop(user_wait);
         drop(elicitation);
         if let Some(recording) = accepted.recording.take() {
@@ -3953,7 +3970,12 @@ impl Session {
                         {
                             return;
                         }
-                        Some(pending) => Some((pending, self.reserve_user_input_order().await)),
+                        Some(pending) => {
+                            // Stop preparing compaction as soon as the answer owns the prompt.
+                            // Recording the verified answer can wait on persistence.
+                            pending.answer_admitted.cancel();
+                            Some((pending, self.reserve_user_input_order().await))
+                        }
                         None => None,
                     }
                 }

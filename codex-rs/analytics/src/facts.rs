@@ -461,9 +461,22 @@ pub enum CompactionTrigger {
 #[serde(rename_all = "snake_case")]
 pub enum CompactionReason {
     UserRequested,
+    IdleCacheWindow,
     ContextLimit,
     ModelDownshift,
     CompHashChanged,
+}
+
+impl CompactionReason {
+    pub fn trigger(self) -> CompactionTrigger {
+        match self {
+            Self::UserRequested => CompactionTrigger::Manual,
+            Self::IdleCacheWindow
+            | Self::ContextLimit
+            | Self::ModelDownshift
+            | Self::CompHashChanged => CompactionTrigger::Auto,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize)]

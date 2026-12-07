@@ -1252,6 +1252,7 @@ See the Codex keymap documentation for supported actions and examples."
             active_mcp_login_ids: HashMap::new(),
             pending_plugin_enabled_writes: HashMap::new(),
             pending_hook_enabled_writes: HashMap::new(),
+            idle_compaction: Default::default(),
             recap: recap::RecapState::default(),
             #[cfg(test)]
             _test_codex_home: None,

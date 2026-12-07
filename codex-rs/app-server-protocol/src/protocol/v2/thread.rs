@@ -1255,6 +1255,42 @@ pub struct ThreadCompactStartParams {
 #[ts(export_to = "v2/")]
 pub struct ThreadCompactStartResponse {}
 
+/// Request manual compaction that preserves any active turn.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadCompactInPlaceParams {
+    pub thread_id: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadCompactInPlaceResponse {}
+
+/// Request compaction if the specified turn is still current and the thread is
+/// idle or waiting for a `request_user_input` answer.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadCompactIfIdleParams {
+    pub thread_id: String,
+    pub previous_turn_id: String,
+    pub model: String,
+    /// Latest time to start the task, as a Unix timestamp in seconds.
+    #[ts(type = "number")]
+    pub start_before: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "v2/")]
+pub struct ThreadCompactIfIdleResponse {
+    /// ID assigned to the request. Compaction during a question emits events on
+    /// the original turn. A declined request emits no turn events.
+    pub turn_id: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, JsonSchema, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export_to = "v2/")]

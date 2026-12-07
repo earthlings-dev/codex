@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::RwLock;
 
 use codex_config::ConfigLayerStack;
@@ -101,6 +102,7 @@ impl HostSkillsLoadInput {
 /// Source-specific model exposure remains the responsibility of the skills extension.
 pub struct HostSkillsService {
     codex_home: AbsolutePathBuf,
+    user_home_override: OnceLock<AbsolutePathBuf>,
     restriction_product: Option<Product>,
     extra_roots: RwLock<Vec<AbsolutePathBuf>>,
     cache_by_cwd: RwLock<HashMap<AbsolutePathBuf, HostSkillsSnapshot>>,
@@ -152,6 +154,7 @@ impl HostSkillsService {
     ) -> Self {
         let service = Self {
             codex_home,
+            user_home_override: OnceLock::new(),
             restriction_product,
             extra_roots: RwLock::new(Vec::new()),
             cache_by_cwd: RwLock::new(HashMap::new()),
@@ -165,6 +168,12 @@ impl HostSkillsService {
             service.ensure_system_skills_installed();
         }
         service
+    }
+
+    /// Set the user's home before a test runtime starts discovering skills.
+    #[doc(hidden)]
+    pub fn set_user_home_for_tests(&self, home: AbsolutePathBuf) -> Result<(), AbsolutePathBuf> {
+        self.user_home_override.set(home)
     }
 
     /// Creates a request-local view without changing persistent plugin snapshots.
@@ -299,6 +308,7 @@ impl HostSkillsService {
             &input.config_layer_stack,
             &input.cwd,
             project_markers,
+            self.user_home_override.get(),
             input.effective_skill_roots.clone(),
             self.extra_roots(),
             empty_remote_roots,
@@ -343,6 +353,7 @@ impl HostSkillsService {
             &input.config_layer_stack,
             &input.cwd,
             repository,
+            self.user_home_override.get(),
             input.effective_skill_roots.clone(),
             self.extra_roots(),
             Some(&self.empty_remote_roots),

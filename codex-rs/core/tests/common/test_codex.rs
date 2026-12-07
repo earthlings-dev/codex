@@ -953,6 +953,10 @@ impl TestCodexBuilder {
                 thread_manager
             }
         });
+        thread_manager
+            .skills_service()
+            .set_user_home_for_tests(config.codex_home.clone())
+            .map_err(|_| anyhow::anyhow!("the test runtime's user home was already set"))?;
         let user_shell_override = self.user_shell_override.clone();
         let client_mcp_extensions = || {
             ClientMcpExtensions::new(

@@ -255,6 +255,7 @@ pub(crate) use new_session::has_launch_setting;
 mod archived_thread;
 mod clipboard;
 mod footer_selection;
+mod idle_compaction;
 mod native_history;
 mod owned_transcript;
 mod pending_interactive_replay;
@@ -748,6 +749,7 @@ pub(crate) struct App {
     // Serialize hook enablement writes per hook so stale completions cannot
     // persist an older toggle after a newer one.
     pending_hook_enabled_writes: HashMap<String, Option<bool>>,
+    idle_compaction: idle_compaction::IdleCompaction,
     recap: recap::RecapState,
     // App fixtures keep their home alive across widget replacement; drop it last.
     #[cfg(test)]

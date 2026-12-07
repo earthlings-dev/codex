@@ -471,6 +471,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                     };
                     let response = ResponseTemplate::new(200)
                         .insert_header("content-type", "application/grpc")
+                        .insert_header("grpc-status", "0")
                         .set_body_bytes(body);
                     if outcome == "slow-history" {
                         response.set_delay(std::time::Duration::from_secs(10))

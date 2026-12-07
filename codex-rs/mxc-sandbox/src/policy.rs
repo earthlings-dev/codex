@@ -627,29 +627,29 @@ fn collect_paths(paths: impl IntoIterator<Item = PathBuf>) -> Result<NativePaths
 }
 
 fn inaccessible_volume(error: &std::io::Error) -> bool {
-    if matches!(
+    let inaccessible_error_kind = matches!(
         error.kind(),
         std::io::ErrorKind::PermissionDenied
             | std::io::ErrorKind::NotFound
             | std::io::ErrorKind::NetworkUnreachable
             | std::io::ErrorKind::HostUnreachable
-    ) {
-        return true;
-    }
+    );
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::ERROR_BAD_NETPATH;
         use windows_sys::Win32::Foundation::ERROR_CONNECTION_UNAVAIL;
         use windows_sys::Win32::Foundation::ERROR_DEVICE_NOT_CONNECTED;
         use windows_sys::Win32::Foundation::ERROR_NOT_READY;
-        matches!(
-            error.raw_os_error().map(|code| code as u32),
-            Some(ERROR_NOT_READY | ERROR_DEVICE_NOT_CONNECTED | ERROR_BAD_NETPATH)
-        ) || error.raw_os_error() == Some(ERROR_CONNECTION_UNAVAIL as i32)
+        inaccessible_error_kind
+            || matches!(
+                error.raw_os_error().map(|code| code as u32),
+                Some(ERROR_NOT_READY | ERROR_DEVICE_NOT_CONNECTED | ERROR_BAD_NETPATH)
+            )
+            || error.raw_os_error() == Some(ERROR_CONNECTION_UNAVAIL as i32)
     }
     #[cfg(not(windows))]
     {
-        false
+        inaccessible_error_kind
     }
 }
 

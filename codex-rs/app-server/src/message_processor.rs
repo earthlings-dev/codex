@@ -1087,6 +1087,8 @@ impl MessageProcessor {
             | ClientRequest::TurnSteer { .. }
             | ClientRequest::ReviewStart { .. }
             | ClientRequest::ThreadCompactStart { .. }
+            | ClientRequest::ThreadCompactInPlace { .. }
+            | ClientRequest::ThreadCompactIfIdle { .. }
             | ClientRequest::ThreadShellCommand { .. }
             | ClientRequest::ThreadQueueStart { .. }
             | ClientRequest::ThreadRealtimeStart { .. } => {
@@ -1635,6 +1637,16 @@ impl MessageProcessor {
             ClientRequest::ThreadCompactStart { params, .. } => {
                 self.thread_processor
                     .thread_compact_start(&request_id, params)
+                    .await
+            }
+            ClientRequest::ThreadCompactInPlace { params, .. } => {
+                self.thread_processor
+                    .thread_compact_in_place(&request_id, params)
+                    .await
+            }
+            ClientRequest::ThreadCompactIfIdle { params, .. } => {
+                self.thread_processor
+                    .thread_compact_if_idle(&request_id, params)
                     .await
             }
             ClientRequest::ThreadBackgroundTerminalsClean { params, .. } => {

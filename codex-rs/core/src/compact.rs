@@ -120,7 +120,7 @@ fn assemble_compaction_history(
         .collect()
 }
 
-pub(crate) async fn run_inline_auto_compact_task(
+pub(crate) async fn run_inline_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
@@ -144,7 +144,7 @@ pub(crate) async fn run_inline_auto_compact_task(
         input,
         world_state,
         CompactionTurnMetadata::new(
-            CompactionTrigger::Auto,
+            reason.trigger(),
             reason,
             CompactionImplementation::Responses,
             phase,
@@ -250,6 +250,8 @@ async fn run_compact_task_inner(
     // back to the root if the deadline permits its final answer.
     let result = sess.finish_compaction(&turn_context, phase, result.map(|_| true));
     if let Err(err) = &result
+        && !(matches!(trigger, CompactionTrigger::Manual)
+            && matches!(phase, CompactionPhase::MidTurn))
         && !matches!(phase, CompactionPhase::PostTurn)
         && !matches!(err.details(), CodexErrorDetails::Interrupted)
         && !crate::tasks::ends_turn_as_interrupted(err)

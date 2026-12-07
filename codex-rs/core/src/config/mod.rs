@@ -43,6 +43,7 @@ use codex_config::permissions_toml::PermissionsToml;
 use codex_config::resolve_permission_config;
 use codex_config::sandbox_mode_requirement_for_permission_profile;
 use codex_config::translate_legacy_permissions;
+use codex_config::types::AppToolApproval;
 use codex_config::types::ApprovalsReviewer;
 use codex_config::types::AuthCredentialsStoreMode;
 use codex_config::types::AuthKeyringBackendKind;
@@ -847,6 +848,9 @@ pub struct Config {
     /// TUI notification settings, including enabled events, delivery method, and focus condition.
     pub tui_notifications: TuiNotificationSettings,
 
+    /// Approval override for peer messages sent by the TUI task-tools server.
+    pub tui_peer_message_approval_mode: Option<AppToolApproval>,
+
     /// Enable ASCII animations and shimmer effects in the TUI.
     pub animations: bool,
 
@@ -1108,6 +1112,8 @@ pub struct Config {
     /// Value to use for `reasoning.effort` when making a request using the
     /// Responses API.
     pub model_reasoning_effort: Option<ReasoningEffort>,
+    /// Optional model override for TUI Plan mode switches.
+    pub plan_mode_model: Option<String>,
     /// Optional Plan-mode-specific reasoning effort override used by the TUI.
     ///
     /// When unset, Plan mode uses the built-in Plan preset default (currently
@@ -4978,6 +4984,7 @@ impl Config {
                 .and_then(|auto_review| auto_review.circuit_break_action)
                 .unwrap_or_default(),
             model_reasoning_effort: cfg.model_reasoning_effort,
+            plan_mode_model: cfg.plan_mode_model,
             plan_mode_reasoning_effort: cfg.plan_mode_reasoning_effort,
             model_reasoning_summary: cfg.model_reasoning_summary,
             model_catalog,
@@ -5060,6 +5067,10 @@ impl Config {
                 .as_ref()
                 .map(|t| t.notification_settings.clone())
                 .unwrap_or_default(),
+            tui_peer_message_approval_mode: cfg
+                .tui
+                .as_ref()
+                .and_then(|t| t.peer_message_approval_mode),
             animations: cfg.tui.as_ref().map(|t| t.animations).unwrap_or(true),
             tui_effects: cfg.tui.as_ref().map(|t| t.effects).unwrap_or_default(),
             tui_rendering: cfg.tui.as_ref().map(|t| t.rendering).unwrap_or_default(),
