@@ -15,8 +15,8 @@ ignored = ["png"]
 [dependencies]
 base64 = { workspace = true }
 blake3 = { workspace = true }
-image = { version = "=0.25.9", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
-moxcms = { version = "=0.7.11", features = ["options"] }
+image = { workspace = true, features = ["jpeg", "png", "gif", "webp"] }
+moxcms = { version = "0.8.1", features = ["options"] }
 png = { version = "=0.18.1", features = ["zlib-rs"] }
 codex-utils-cache = { workspace = true }
 mime_guess = { workspace = true }
