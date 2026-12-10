@@ -4494,7 +4494,7 @@ impl ChatComposer {
                 let search_terms = vec![display_name.clone(), connector.id.clone(), slug.clone()];
                 let connector_id = connector.id.as_str();
                 mentions.push(MentionItem {
-                    display_name: display_name.clone(),
+                    display_name,
                     description,
                     insert_text: format!("${slug}"),
                     search_terms,
@@ -9800,7 +9800,7 @@ mod tests {
     }
 
     #[test]
-    fn slash_command_disabled_while_task_running_keeps_text() {
+    fn active_task_accepts_compact_and_preserves_disabled_command() {
         use crossterm::event::KeyCode;
         use crossterm::event::KeyEvent;
         use crossterm::event::KeyModifiers;
@@ -9815,16 +9815,14 @@ mod tests {
             /*disable_paste_burst*/ false,
         );
         composer.set_task_running(/*running*/ true);
-        composer
-            .draft
-            .textarea
-            .set_text_clearing_elements("/compact");
+        // Exercise the bare-command guard before opening the popup for /compact.
+        composer.draft.textarea.set_text_clearing_elements("/init");
 
         let (result, _needs_redraw) =
             composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
 
         assert_eq!(InputResult::None, result);
-        assert_eq!("/compact", composer.draft.textarea.text());
+        assert_eq!("/init", composer.draft.textarea.text());
 
         let mut found_error = false;
         while let Ok(event) = rx.try_recv() {
@@ -9841,6 +9839,13 @@ mod tests {
             }
         }
         assert!(found_error, "expected error history cell to be sent");
+
+        composer.apply_external_edit("/compact".to_string());
+        let (result, _needs_redraw) =
+            composer.handle_key_event(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+
+        assert_eq!(InputResult::Command(SlashCommand::Compact), result);
+        assert!(composer.draft.textarea.is_empty());
     }
 
     #[test]

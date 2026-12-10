@@ -156,7 +156,7 @@ fn parse_headers(output: &[u8]) -> Result<HeaderMap> {
     for (name, value) in entries {
         let name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| anyhow!("headers helper returned an invalid header name"))?;
-        let mut value = HeaderValue::from_str(&value)
+        let mut value = HeaderValue::from_bytes(value.as_bytes())
             .map_err(|_| anyhow!("headers helper returned an invalid header value"))?;
         value.set_sensitive(true);
         if parsed.insert(name, value).is_some() {

@@ -210,6 +210,7 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             serde_json::to_value(&expected_code_mode_output)?,
         );
     }
+    let request_inputs: Vec<_> = requests.iter().map(|request| request.input()).collect();
     for mut output in outputs {
         if !metadata_enabled {
             let metadata = output["internal_chat_message_metadata_passthrough"]
@@ -219,8 +220,11 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
             metadata.remove("tool_calls_complete");
         }
         let call_id = output["call_id"].as_str().expect("source call id");
-        for request in &requests {
-            let compact_output = request.function_call_output(call_id);
+        for input in &request_inputs {
+            let compact_output = input
+                .iter()
+                .find(|item| item["type"] == "function_call_output" && item["call_id"] == call_id)
+                .expect("function call output item not found in compaction request");
             assert_eq!(compact_output["output"], json!("Plan updated"));
             assert_eq!(
                 compact_output["internal_chat_message_metadata_passthrough"],

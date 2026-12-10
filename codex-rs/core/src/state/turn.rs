@@ -22,10 +22,13 @@ use tokio::sync::oneshot;
 use super::TurnTokenUsage;
 use crate::agent::types::AgentExecutionGuard;
 use crate::elicitation::PauseGuard;
+use crate::session::CompactionPrefix;
 use crate::session::PendingUserInput;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInputQueue;
 use crate::session::command_approval::CommandApproval;
+use crate::session::input_wait_compaction::InputWaitCompaction;
+use crate::session::input_wait_compaction::ManualCompactionRequest;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
 use crate::session::turn_context::TurnEnvironment;
@@ -129,6 +132,8 @@ pub(crate) struct TurnState {
     pending_approvals: Arc<PendingApprovals>,
     pending_request_permissions: HashMap<String, PendingRequestPermissions>,
     pending_user_input: HashMap<String, PendingUserInput>,
+    pub(crate) history_before_turn: Option<CompactionPrefix>,
+    pub(crate) manual_compaction: Arc<ManualCompactionRequest>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolCallResult>>,
     pub(crate) pending_input: TurnInputQueue,
@@ -309,6 +314,13 @@ impl TurnState {
 
     pub(crate) fn remove_pending_user_input(&mut self, key: &str) -> Option<PendingUserInput> {
         self.pending_user_input.remove(key)
+    }
+
+    pub(crate) fn take_user_input_compaction(
+        &mut self,
+        key: &str,
+    ) -> Option<oneshot::Sender<InputWaitCompaction>> {
+        self.pending_user_input.get_mut(key)?.compaction.take()
     }
 
     pub(crate) fn insert_pending_elicitation(

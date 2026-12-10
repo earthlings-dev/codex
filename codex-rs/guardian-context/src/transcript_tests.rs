@@ -868,8 +868,9 @@ fn encrypted_messages_preserve_order_and_budget_for_both_reviewers() {
                 matches!(&deferred[0].content, crate::TranscriptContent::NativeMessage(item)
                 if item.as_ref() == &call)
             );
-            let mut limited = profile.clone();
             // The call fits alone; its paired output must count toward retention too.
+            limited.transcript.entry_limits.tool_tokens =
+                profile.transcript.entry_limits.tool_tokens;
             limited.retention.max_tool_transcript_tokens = crate::estimate_input_tokens(&call);
             let entries = collect_transcript(&vec![call.clone()], &limited.transcript);
             assert!(

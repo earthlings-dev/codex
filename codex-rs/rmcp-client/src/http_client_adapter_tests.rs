@@ -32,7 +32,7 @@ fn protocol_headers_preserve_utf8_values() {
     let mut headers = HeaderMap::new();
     headers.insert(
         "x-plugin-name",
-        HeaderValue::from_str("café").expect("valid HTTP field value"),
+        HeaderValue::from_bytes("café".as_bytes()).expect("valid HTTP field value"),
     );
 
     assert_eq!(

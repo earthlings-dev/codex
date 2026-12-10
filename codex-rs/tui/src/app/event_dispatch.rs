@@ -4434,6 +4434,9 @@ impl App {
                 self.apply_keymap_clear(context, action).await;
                 self.merge_startup_warnings(tui, &history_cell::StartupWarningsCell::default());
             }
+            AppEvent::IdleCompactionDue { thread_id, params } => {
+                self.compact_idle_thread(app_server, thread_id, params).await;
+            }
             AppEvent::GenerateRecap { thread_id } => {
                 if self.current_displayed_thread_id() == Some(thread_id) {
                     if self.chat_widget.is_user_turn_pending_or_running() {

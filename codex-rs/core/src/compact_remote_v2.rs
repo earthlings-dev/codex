@@ -1,7 +1,9 @@
 use codex_login::AuthOwner;
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::time::Duration;
 
 use crate::compact_retained_tool_outputs::is_retained_tool_output;
 use crate::session::FileAudioDurations;
@@ -72,6 +74,7 @@ use codex_rollout_trace::InferenceTraceContext;
 use codex_utils_output_truncation::approx_token_count;
 use codex_utils_output_truncation::truncate_text;
 use futures::StreamExt;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 #[path = "compact_remote_v2_attempt.rs"]
@@ -85,7 +88,30 @@ use attempt::run_remote_compact_v2_attempt;
 
 #[path = "compact_remote_v2_installation.rs"]
 mod installation;
+pub(crate) use installation::install_compaction_prefix;
 use installation::run_compaction;
+
+const IDLE_COMPACTION_RESPONSE_TIMEOUT: Duration = Duration::from_secs(/*secs*/ 5 * 60);
+
+fn compaction_response_deadline(reason: CompactionReason) -> Option<Instant> {
+    matches!(reason, CompactionReason::IdleCacheWindow)
+        .then(|| Instant::now() + IDLE_COMPACTION_RESPONSE_TIMEOUT)
+}
+
+/// Bound provider work and retries without timing out a history installation that
+/// has already started publishing a complete response.
+async fn wait_for_compaction_response<T>(
+    deadline: Option<Instant>,
+    response: impl Future<Output = CodexResult<T>>,
+) -> CodexResult<T> {
+    match deadline {
+        Some(deadline) if Instant::now() >= deadline => Err(CodexErr::RequestTimeout),
+        Some(deadline) => tokio::time::timeout_at(deadline, response)
+            .await
+            .map_err(|_| CodexErr::RequestTimeout)?,
+        None => response.await,
+    }
+}
 
 #[path = "compact_remote_v2_media.rs"]
 mod media;
@@ -123,7 +149,7 @@ pub(crate) enum CompactionFallback {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn run_inline_remote_auto_compact_task(
+pub(crate) async fn run_inline_remote_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     replacement_step_context: Arc<StepContext>,
@@ -135,7 +161,7 @@ pub(crate) async fn run_inline_remote_auto_compact_task(
     fallback: CompactionFallback,
 ) -> CodexResult<bool> {
     let compaction_metadata = CompactionTurnMetadata::new(
-        CompactionTrigger::Auto,
+        reason.trigger(),
         reason,
         CompactionImplementation::ResponsesCompactionV2,
         phase,
@@ -157,10 +183,12 @@ pub(crate) async fn run_remote_compact_task(
     sess: Arc<Session>,
     step_context: Arc<StepContext>,
     world_state: Arc<WorldState>,
+    trigger: CompactionTrigger,
+    reason: CompactionReason,
 ) -> CodexResult<()> {
     let compaction_metadata = CompactionTurnMetadata::new(
-        CompactionTrigger::Manual,
-        CompactionReason::UserRequested,
+        trigger,
+        reason,
         CompactionImplementation::ResponsesCompactionV2,
         CompactionPhase::StandaloneTurn,
     );
@@ -230,25 +258,35 @@ async fn run_remote_compact_task_inner(
     } else {
         None
     };
+    let response_deadline = compaction_response_deadline(reason);
     let candidate = if candidate.is_none() && fallback == CompactionFallback::Foreground {
-        crate::session::async_compaction::wait_for_pending(sess, step_context).await
+        wait_for_compaction_response(response_deadline, async {
+            Ok(crate::session::async_compaction::wait_for_pending(sess, step_context).await)
+        })
+        .await
     } else {
-        candidate
+        Ok(candidate)
     };
     // Box the combined request/install future to keep it off the turn stack.
-    let result = Box::pin(run_compaction(
-        sess,
-        step_context,
-        replacement_step_context,
-        client_session,
-        &world_state,
-        compaction_metadata,
-        &mut analytics_details,
-        started_item.as_ref(),
-        candidate.map(|candidate| *candidate),
-        fallback,
-    ))
-    .await;
+    let result = match candidate {
+        Ok(candidate) => {
+            Box::pin(run_compaction(
+                sess,
+                step_context,
+                replacement_step_context,
+                client_session,
+                &world_state,
+                compaction_metadata,
+                &mut analytics_details,
+                started_item.as_ref(),
+                candidate.map(|candidate| *candidate),
+                fallback,
+                response_deadline,
+            ))
+            .await
+        }
+        Err(error) => Err(error),
+    };
     // Keep the registration through installation, not just through receiving the summary.
     let interrupted = SamplingInterrupt::enabled(turn_context)
         && SamplingInterrupt::unregister(sess, turn_context).await;
@@ -282,6 +320,8 @@ async fn run_remote_compact_task_inner(
         Ok(installed) => Ok(installed),
         Err(err)
             if crate::tasks::ends_turn_as_interrupted(&err)
+                || (matches!(trigger, CompactionTrigger::Manual)
+                    && matches!(phase, CompactionPhase::MidTurn))
                 || matches!(phase, CompactionPhase::PostTurn) =>
         {
             Err(err)
@@ -1000,6 +1040,40 @@ mod tests {
     use std::sync::Mutex;
     use tokio::sync::mpsc;
     use tokio_util::sync::CancellationToken;
+
+    #[tokio::test(start_paused = true)]
+    async fn idle_compaction_shares_five_minutes_across_response_waits() {
+        let started = Instant::now();
+        let deadline = compaction_response_deadline(CompactionReason::IdleCacheWindow);
+        let result = wait_for_compaction_response(deadline, async {
+            tokio::time::sleep(Duration::from_secs(/*secs*/ 4 * 60)).await;
+            Ok("first response")
+        })
+        .await;
+        assert_eq!(
+            result.expect("response before the deadline"),
+            "first response"
+        );
+
+        let result = wait_for_compaction_response(deadline, async {
+            tokio::time::sleep(Duration::from_secs(/*secs*/ 2 * 60)).await;
+            Ok(())
+        })
+        .await;
+        assert!(
+            matches!(result, Err(error) if matches!(error.details(), CodexErrorDetails::RequestTimeout))
+        );
+        assert_eq!(started.elapsed(), Duration::from_secs(/*secs*/ 5 * 60));
+
+        let result = wait_for_compaction_response(deadline, async { Ok(()) }).await;
+        assert!(
+            matches!(result, Err(error) if matches!(error.details(), CodexErrorDetails::RequestTimeout))
+        );
+        assert_eq!(
+            compaction_response_deadline(CompactionReason::UserRequested),
+            None
+        );
+    }
 
     struct UsageRecorder {
         reports: Mutex<Vec<AgentUsageReport>>,

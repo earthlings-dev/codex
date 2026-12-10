@@ -96,8 +96,10 @@ use codex_app_server_protocol::ThreadBackgroundTerminalsCleanParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsCleanResponse;
 use codex_app_server_protocol::ThreadBackgroundTerminalsListParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
-use codex_app_server_protocol::ThreadCompactStartParams;
-use codex_app_server_protocol::ThreadCompactStartResponse;
+use codex_app_server_protocol::ThreadCompactIfIdleParams;
+use codex_app_server_protocol::ThreadCompactIfIdleResponse;
+use codex_app_server_protocol::ThreadCompactInPlaceParams;
+use codex_app_server_protocol::ThreadCompactInPlaceResponse;
 use codex_app_server_protocol::ThreadDeleteParams;
 use codex_app_server_protocol::ThreadDeleteResponse;
 use codex_app_server_protocol::ThreadForkParams;
@@ -153,6 +155,7 @@ use codex_app_server_protocol::TurnStatus;
 use codex_app_server_protocol::TurnSteerParams;
 use codex_app_server_protocol::TurnSteerResponse;
 use codex_app_server_protocol::UserInput;
+use codex_config::types::AppToolApproval;
 use codex_context_fragments::SideConversationPolicy;
 use codex_otel::TelemetryAuthMode;
 use codex_protocol::ThreadId;
@@ -892,12 +895,14 @@ impl AppServerSession {
         .then_some(self.backend_id());
         let server = Arc::new(
             DynamicToolMcpServer::start(
-                self.request_handle(),
+                (self.request_handle(), app_event_tx),
                 thread_start_params,
                 config.features.get().clone(),
-                app_event_tx,
                 status_updates,
                 worktrees,
+                config
+                    .tui_peer_message_approval_mode
+                    .unwrap_or(AppToolApproval::Prompt),
                 sidebar_backend,
             )
             .await?,
@@ -2443,19 +2448,32 @@ impl AppServerSession {
         }
     }
 
-    pub(crate) async fn thread_compact_start(&mut self, thread_id: ThreadId) -> Result<()> {
+    pub(crate) async fn thread_compact_in_place(&mut self, thread_id: ThreadId) -> Result<()> {
         let request_id = self.next_request_id();
-        let _: ThreadCompactStartResponse = self
+        let _: ThreadCompactInPlaceResponse = self
             .request_handle
-            .request_typed(ClientRequest::ThreadCompactStart {
+            .request_typed(ClientRequest::ThreadCompactInPlace {
                 request_id,
-                params: ThreadCompactStartParams {
+                params: ThreadCompactInPlaceParams {
                     thread_id: thread_id.to_string(),
                 },
             })
             .await
-            .wrap_err("thread/compact/start failed in TUI")?;
+            .wrap_err("thread/compact/inPlace failed in TUI")?;
         Ok(())
+    }
+
+    pub(crate) async fn thread_compact_if_idle(
+        &mut self,
+        params: ThreadCompactIfIdleParams,
+    ) -> Result<String> {
+        let request_id = self.next_request_id();
+        let response: ThreadCompactIfIdleResponse = self
+            .request_handle
+            .request_typed(ClientRequest::ThreadCompactIfIdle { request_id, params })
+            .await
+            .wrap_err("thread/compact/ifIdle failed in TUI")?;
+        Ok(response.turn_id)
     }
 
     pub(crate) async fn thread_shell_command(

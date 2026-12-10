@@ -40,7 +40,6 @@ pub enum CargoBinError {
 /// In `cargo test`, `CARGO_BIN_EXE_*` env vars are absolute.
 /// In `bazel test`, `CARGO_BIN_EXE_*` env vars are rlocationpaths, intended to be consumed by `rlocation`.
 /// This helper allows callers to transparently support both.
-#[allow(deprecated)]
 pub fn cargo_bin(name: &str) -> Result<PathBuf, CargoBinError> {
     let env_keys = cargo_bin_env_keys(name);
     for key in &env_keys {
@@ -48,29 +47,73 @@ pub fn cargo_bin(name: &str) -> Result<PathBuf, CargoBinError> {
             return resolve_bin_from_env(key, value);
         }
     }
-    match assert_cmd::Command::cargo_bin(name) {
-        Ok(cmd) => {
-            let mut path = PathBuf::from(cmd.get_program());
-            if !path.is_absolute() {
-                path = std::env::current_dir()
-                    .map_err(|source| CargoBinError::CurrentDir { source })?
-                    .join(path);
-            }
-            if path.exists() {
-                Ok(path)
-            } else {
-                Err(CargoBinError::ResolvedPathDoesNotExist {
-                    key: "assert_cmd::Command::cargo_bin".to_owned(),
-                    path,
-                })
-            }
-        }
-        Err(err) => Err(CargoBinError::NotFound {
+    if runfiles_available() {
+        return Err(CargoBinError::NotFound {
             name: name.to_owned(),
             env_keys,
-            fallback: format!("assert_cmd fallback failed: {err}"),
-        }),
+            fallback: "no binary runfile was declared".to_owned(),
+        });
     }
+
+    let executable =
+        std::env::current_exe().map_err(|source| CargoBinError::CurrentExe { source })?;
+    cargo_bin_from_test_executable(&executable, name).map_err(|err| CargoBinError::NotFound {
+        name: name.to_owned(),
+        env_keys,
+        fallback: err.to_string(),
+    })
+}
+
+fn cargo_bin_from_test_executable(executable: &Path, name: &str) -> io::Result<PathBuf> {
+    let filename = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+    let test_dir = executable
+        .parent()
+        .ok_or_else(|| io::Error::other("the test executable has no parent directory"))?;
+    let direct_dir = if test_dir.ends_with("deps") {
+        test_dir.parent().unwrap_or(test_dir)
+    } else {
+        test_dir
+    };
+    let direct = direct_dir.join(&filename);
+    if direct.is_file() {
+        return Ok(direct);
+    }
+
+    // With a separate build-dir, Cargo can run test artifacts from its build
+    // directory while publishing the runnable binary under target-directory.
+    let profile_dir = test_dir
+        .ancestors()
+        .find(|path| path.ends_with("build"))
+        .and_then(Path::parent)
+        .ok_or_else(|| io::Error::other(format!("binary was not found at {direct:?}")))?;
+    let output = std::process::Command::new(option_env!("CARGO").unwrap_or("cargo"))
+        .args(["metadata", "--format-version=1", "--no-deps"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "cargo metadata exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim(),
+        )));
+    }
+    let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let build_dir = metadata["build_directory"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("cargo metadata did not provide build_directory"))?;
+    let target_dir = metadata["target_directory"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("cargo metadata did not provide target_directory"))?;
+    let profile = profile_dir
+        .strip_prefix(build_dir)
+        .map_err(io::Error::other)?;
+    let path = Path::new(target_dir).join(profile).join(filename);
+    if path.is_file() {
+        return Ok(path);
+    }
+    Err(io::Error::other(format!(
+        "binary was not found at {path:?}"
+    )))
 }
 
 fn cargo_bin_env_keys(name: &str) -> Vec<String> {

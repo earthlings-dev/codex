@@ -309,14 +309,12 @@ impl ChatWidget {
             if let Some(install_url) = connector.install_url.clone() {
                 let app_id = connector.id.clone();
                 let is_enabled = connector.is_enabled;
-                let title = connector_title.clone();
                 let instructions = instructions.to_string();
-                let description = link_description.clone();
                 item.actions = vec![Box::new(move |tx| {
                     tx.send(AppEvent::OpenAppLink {
                         app_id: app_id.clone(),
-                        title: title.clone(),
-                        description: description.clone(),
+                        title: connector_title.clone(),
+                        description: link_description.clone(),
                         instructions: instructions.clone(),
                         url: install_url.clone(),
                         is_installed,

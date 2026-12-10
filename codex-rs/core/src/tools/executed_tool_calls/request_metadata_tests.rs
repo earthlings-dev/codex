@@ -1838,7 +1838,7 @@ fn late_truncated_metadata_is_not_attached_to_ambiguous_outputs() {
             }
             "duplicate_id" => {
                 recorder.record_nested_tool_call(
-                    cell.clone(),
+                    cell,
                     "nested".into(),
                     call,
                     /*original_bytes*/ 9_000,

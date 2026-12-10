@@ -11,14 +11,17 @@ use crate::realtime_conversation::handle_start as handle_realtime_conversation_s
 use crate::realtime_conversation::handle_text as handle_realtime_conversation_text;
 use async_channel::Receiver;
 use codex_features::Feature;
+use codex_model_provider::RemoteCompactionSupport;
 use codex_otel::set_parent_from_w3c_trace_context;
 use tracing::Instrument;
 use tracing::debug_span;
 use tracing::info_span;
 
+use crate::session::input_wait_compaction;
 use crate::session::session::Session;
 use crate::session::thread_settings;
 use crate::session::turn_input;
+use crate::state::ActiveTurn;
 
 use crate::config::Config;
 use crate::context::ContextualUserFragment;
@@ -26,6 +29,7 @@ use crate::context::GuardianApprovedAction;
 use crate::review_prompts::resolve_review_request;
 use crate::session::spawn_review_thread;
 use crate::state::PendingApproval;
+use crate::state::TaskKind;
 use crate::tasks::CompactTask;
 use crate::tasks::UserShellCommandMode;
 use crate::tasks::UserShellCommandTask;
@@ -391,7 +395,23 @@ pub async fn reload_user_config(sess: &Arc<Session>) {
     Box::pin(sess.reload_user_config_layer()).await;
 }
 
-pub async fn compact(sess: &Arc<Session>, sub_id: String) {
+impl Session {
+    pub(crate) fn request_manual_compaction(
+        self: &Arc<Self>,
+        sub_id: String,
+    ) -> BoxFuture<'static, ()> {
+        let sess = Arc::clone(self);
+        Box::pin(async move {
+            compact(&sess, sub_id, /*preserve_active_turn*/ true).await
+        })
+    }
+}
+
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "submit the request to the slot before its finalizer can detach it"
+)]
+async fn compact(sess: &Arc<Session>, sub_id: String, preserve_active_turn: bool) {
     let local_reset = sess.enabled(Feature::TokenBudget);
     // Reject invalid settings before interrupting. Ordinary turn construction
     // validates again after teardown, when a Guardian refresh may have landed.
@@ -427,22 +447,121 @@ pub async fn compact(sess: &Arc<Session>, sub_id: String) {
         }
         return;
     }
-    // Stop the old turn before the compact task picks up the next turn's environments.
-    sess.abort_all_tasks(TurnAbortReason::Replaced).await;
-    let turn_context = if local_reset {
-        sess.new_turn_with_default_settings(sub_id, Default::default())
-            .await
-    } else {
-        let Ok((turn_context, _)) = sess
-            .new_turn_with_sub_id(sub_id, Default::default(), Default::default())
-            .await
-        else {
+    let reservation = if preserve_active_turn {
+        let mut active = sess.active_turn.lock().await;
+        if let Some(turn) = active.as_ref() {
+            if turn
+                .task
+                .as_ref()
+                .is_none_or(|task| task.kind != TaskKind::Compact)
+            {
+                turn.turn_state
+                    .lock()
+                    .await
+                    .manual_compaction
+                    .submit(sub_id);
+            }
             return;
-        };
-        turn_context
+        }
+        Some(Arc::clone(&active.insert(ActiveTurn::default()).turn_state))
+    } else {
+        // Legacy callers can explicitly replace the old turn.
+        sess.abort_all_tasks(TurnAbortReason::Replaced).await;
+        None
+    };
+    let turn_context = if local_reset {
+        Some(
+            sess.new_turn_with_default_settings(sub_id, Default::default())
+                .await,
+        )
+    } else {
+        sess.new_turn_with_sub_id(sub_id, Default::default(), Default::default())
+            .await
+            .ok()
+            .map(|(turn_context, _)| turn_context)
     };
 
-    sess.spawn_task(turn_context, Vec::new(), CompactTask).await;
+    if let Some(reservation) = reservation {
+        if let Some(turn_context) = turn_context {
+            sess.clear_connector_selection().await;
+            sess.start_reserved_task(turn_context, &reservation, CompactTask::default())
+                .await;
+        }
+        sess.clear_taskless_turn(&reservation).await;
+        sess.maybe_start_turn_for_pending_work().await;
+    } else if let Some(turn_context) = turn_context {
+        sess.spawn_task(turn_context, Vec::new(), CompactTask::default())
+            .await;
+    }
+}
+
+#[expect(
+    clippy::await_holding_invalid_type,
+    reason = "verify the preceding turn and reserve the idle slot under the same lock"
+)]
+async fn compact_if_idle(
+    sess: &Arc<Session>,
+    sub_id: String,
+    previous_turn_id: String,
+    model: String,
+    start_before: i64,
+) {
+    let task = CompactTask {
+        start_before: Some(start_before),
+    };
+    if !task.before_deadline()
+        || !sess.allows_auto_compaction()
+        || sess.enabled(Feature::TokenBudget)
+        || sess.check_rollout_budget().is_err()
+        || !sess.idle_compaction_context_eligible().await
+    {
+        return;
+    }
+    let Some(_admission) = sess.services.extensions.admit_turn_start() else {
+        return;
+    };
+    let turn_state = {
+        let mut active = sess.active_turn.lock().await;
+        if let Some(active) = active.as_ref() {
+            input_wait_compaction::notify_pending_question(
+                sess,
+                active,
+                &previous_turn_id,
+                &model,
+                task,
+            )
+            .await;
+            return;
+        }
+        if sess.has_outstanding_durable_sleep()
+            || sess.input_queue.has_trigger_turn_mailbox_items().await
+            || sess.state.lock().await.last_started_turn_id.as_deref() != Some(&previous_turn_id)
+        {
+            return;
+        }
+        Arc::clone(&active.get_or_insert_with(ActiveTurn::default).turn_state)
+    };
+
+    let turn = sess
+        .new_turn_with_sub_id_if(
+            sub_id,
+            Default::default(),
+            Default::default(),
+            |current, _| {
+                task.before_deadline() && current.step_settings.collaboration_mode.model() == model
+            },
+        )
+        .await;
+    if let Ok(Some((turn_context, _))) = turn
+        && task.before_deadline()
+        && turn_context.provider.capabilities().remote_compaction == RemoteCompactionSupport::V2
+        && !sess.input_queue.has_trigger_turn_mailbox_items().await
+    {
+        sess.start_reserved_task(turn_context, &turn_state, task)
+            .await;
+    }
+    sess.clear_taskless_turn(&turn_state).await;
+    sess.maybe_start_turn_for_pending_work().await;
 }
 
 pub(super) async fn persist_thread_memory_mode_update(
@@ -1105,7 +1224,20 @@ pub(super) async fn submission_loop(
                     false
                 }
                 Op::Compact => {
-                    compact(&sess, sub.id.clone()).await;
+                    compact(&sess, sub.id.clone(), /*preserve_active_turn*/ false).await;
+                    false
+                }
+                Op::CompactInPlace => {
+                    sess.request_manual_compaction(sub.id.clone()).await;
+                    false
+                }
+                Op::CompactIfIdle {
+                    previous_turn_id,
+                    model,
+                    start_before,
+                } => {
+                    compact_if_idle(&sess, sub.id.clone(), previous_turn_id, model, start_before)
+                        .await;
                     false
                 }
                 Op::SetThreadMemoryMode { mode } => {

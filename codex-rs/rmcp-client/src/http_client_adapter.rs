@@ -1004,7 +1004,7 @@ fn insert_header<Error>(
 where
     Error: std::error::Error + Send + Sync + 'static,
 {
-    let value = HeaderValue::from_str(&value)
+    let value = HeaderValue::from_bytes(value.as_bytes())
         .map_err(|error| StreamableHttpError::Client(map_error(error.to_string())))?;
     headers.insert(name, value);
     Ok(())
