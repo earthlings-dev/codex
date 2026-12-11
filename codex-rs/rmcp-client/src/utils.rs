@@ -116,7 +116,7 @@ pub(crate) fn build_default_headers(
                     continue;
                 }
             };
-            let header_value = match HeaderValue::from_str(value.as_str()) {
+            let header_value = match HeaderValue::from_bytes(value.as_bytes()) {
                 Ok(value) => value,
                 Err(err) => {
                     tracing::warn!("invalid HTTP header value for `{name}`: {err}");
@@ -142,7 +142,7 @@ pub(crate) fn build_default_headers(
                     }
                 };
 
-                let header_value = match HeaderValue::from_str(value.as_str()) {
+                let header_value = match HeaderValue::from_bytes(value.as_bytes()) {
                     Ok(value) => value,
                     Err(err) => {
                         tracing::warn!(

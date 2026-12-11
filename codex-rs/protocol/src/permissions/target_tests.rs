@@ -430,13 +430,9 @@ fn materializing_legacy_home_relative_workspace_denials_removes_all_grants() {
                     .with_materialized_project_roots_for_path_uris(std::slice::from_ref(&root)),
             ];
             if let Ok(native_root) = root.to_abs_path() {
-                materialized.push(
-                    policy
-                        .clone()
-                        .materialize_project_roots_with_workspace_roots(std::slice::from_ref(
-                            &native_root,
-                        )),
-                );
+                materialized.push(policy.materialize_project_roots_with_workspace_roots(
+                    std::slice::from_ref(&native_root),
+                ));
             }
             for policy in materialized {
                 assert_eq!(policy, FileSystemSandboxPolicy::restricted(Vec::new()));

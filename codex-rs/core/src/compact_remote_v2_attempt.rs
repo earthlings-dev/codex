@@ -11,7 +11,9 @@ use std::sync::Arc;
 
 use super::CompactionRequestTransport;
 use super::RemoteCompactionV2Output;
+use super::compaction_response_deadline;
 use super::run_remote_compaction_request_v2;
+use super::wait_for_compaction_response;
 use crate::Prompt;
 use crate::client::ModelClientSession;
 use crate::compact::CompactionAnalyticsDetails;
@@ -27,7 +29,6 @@ use crate::session::step_context::StepContext;
 use codex_analytics::CompactionImplementation;
 use codex_analytics::CompactionPhase;
 use codex_analytics::CompactionReason;
-use codex_analytics::CompactionTrigger;
 use codex_history::CodexHarnessMetadata;
 use codex_protocol::error::CodexErr;
 use codex_protocol::error::Result as CodexResult;
@@ -379,11 +380,7 @@ pub(crate) async fn capture_background_input(
         } else {
             base_instructions
         };
-    let prefix = CompactionPrefix {
-        generation: snapshot.history_version(),
-        len: snapshot.annotated_items().len(),
-        auth_owner,
-    };
+    let prefix = CompactionPrefix::capture(&snapshot, auth_owner);
     trim_function_call_history_to_fit_context_window(
         &mut snapshot,
         &step_context.turn,
@@ -415,6 +412,7 @@ pub(crate) async fn run_background_compaction(
     step_context: Arc<StepContext>,
     cutoff_world_state: Arc<WorldState>,
     phase: CompactionPhase,
+    reason: CompactionReason,
     mut prepared_input: BackgroundCompactionInput,
     shutdown_cancellation: &CancellationToken,
 ) -> CodexResult<BackgroundCompactionCandidate> {
@@ -427,22 +425,25 @@ pub(crate) async fn run_background_compaction(
     }
     let prefix = prepared_input.prefix.clone();
     let metadata = CompactionTurnMetadata::new(
-        CompactionTrigger::Auto,
-        CompactionReason::ContextLimit,
+        reason.trigger(),
+        reason,
         CompactionImplementation::ResponsesCompactionV2,
         phase,
     );
     let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
         codex_hooks::SamplingKind::BackgroundCompaction,
     );
-    let attempt = run_remote_compact_v2_attempt(
-        &mut request,
-        sess,
-        &step_context,
-        &CompactionTraceContext::disabled(),
-        metadata,
-        &mut CompactionAnalyticsDetails::default(),
-        RemoteCompactV2AttemptInput::Background(prepared_input),
+    let attempt = wait_for_compaction_response(
+        compaction_response_deadline(reason),
+        run_remote_compact_v2_attempt(
+            &mut request,
+            sess,
+            &step_context,
+            &CompactionTraceContext::disabled(),
+            metadata,
+            &mut CompactionAnalyticsDetails::default(),
+            RemoteCompactV2AttemptInput::Background(prepared_input),
+        ),
     )
     .await?;
     Ok(BackgroundCompactionCandidate {

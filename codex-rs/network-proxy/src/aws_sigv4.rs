@@ -18,7 +18,6 @@ use aws_sigv4::http_request::sign;
 use aws_sigv4::sign::v4;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use rama_core::bytes::Bytes;
-use rama_core::extensions::ExtensionsMut;
 use rama_core::extensions::ExtensionsRef;
 use rama_http::Body;
 use rama_http::HeaderMap;
@@ -191,7 +190,7 @@ pub(crate) fn preserve_signing_headers(req: &mut Request) {
             .flat_map(authorization_keys)
             .map(str::to_owned)
             .collect();
-        req.extensions_mut().insert(UnsupportedSigningKeys(keys));
+        req.extensions().insert(UnsupportedSigningKeys(keys));
     }
 }
 
@@ -361,8 +360,8 @@ impl AwsSigV4Signer {
     pub(crate) fn plan(&self, req: &Request) -> Result<Option<GuestSignature>> {
         let placeholder = &self.config.placeholder_access_key_id;
         let selects_pair = |scope: &str| scope.split('/').next() == Some(placeholder.as_str());
-        let mut query =
-            url::form_urlencoded::parse(req.uri().query().unwrap_or_default().as_bytes());
+        let encoded_query = req.uri().query_or_empty();
+        let mut query = url::form_urlencoded::parse(encoded_query.as_bytes());
         ensure!(
             !query.clone().any(|(key, value)| {
                 key.eq_ignore_ascii_case("x-amz-credential") && selects_pair(&value)
@@ -371,7 +370,7 @@ impl AwsSigV4Signer {
         );
         ensure!(
             req.extensions()
-                .get::<UnsupportedSigningKeys>()
+                .get_ref::<UnsupportedSigningKeys>()
                 .is_none_or(|keys| !keys.0.contains(placeholder)),
             "unsupported AWS signing headers"
         );
@@ -654,3 +653,5 @@ impl AwsSigV4Signer {
 #[cfg(test)]
 #[path = "aws_sigv4_tests.rs"]
 pub(crate) mod tests;
+
+impl rama_core::extensions::Extension for UnsupportedSigningKeys {}

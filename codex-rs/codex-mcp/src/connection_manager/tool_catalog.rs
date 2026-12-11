@@ -280,14 +280,14 @@ impl McpConnectionSet {
             match server_tools {
                 Ok((server_tools, meta)) => {
                     if let Some(meta) = meta {
-                        metadata.insert(server_name.clone(), meta);
+                        metadata.insert(server_name, meta);
                     }
                     available_server_count += 1;
                     tools.extend(server_tools);
                 }
                 Err(error) => {
                     unavailable_server_count += 1;
-                    errors.insert(server_name.clone(), error.to_string());
+                    errors.insert(server_name, error.to_string());
                 }
             }
         }

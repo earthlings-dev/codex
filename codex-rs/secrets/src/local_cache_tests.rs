@@ -138,13 +138,11 @@ fn saves_cache_committed_contents_and_preserve_them_after_a_failed_commit() -> R
         );
 
         // The first read after a save, including through a clone, needs no decryption.
-        assert_eq!(
-            backend.clone().get(&scope, &name)?,
-            Some("committed".to_string())
-        );
+        let reader = backend.clone();
+        assert_eq!(reader.get(&scope, &name)?, Some("committed".to_string()));
         assert!(Arc::ptr_eq(
             &committed,
-            &backend
+            &reader
                 .decrypted_cache()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -152,6 +150,7 @@ fn saves_cache_committed_contents_and_preserve_them_after_a_failed_commit() -> R
                 .expect("read should retain the committed snapshot")
                 .file,
         ));
+        drop(reader);
 
         // A directory at the destination makes the atomic replacement fail on
         // every platform without relying on permissions or timing.

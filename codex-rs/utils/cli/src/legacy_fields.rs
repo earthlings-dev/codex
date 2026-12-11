@@ -5,8 +5,7 @@
 
 pub(super) fn fields(path: &str) -> &'static str {
     match path {
-        "" => concat!(
-            "agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
+        "" => "agents allow_login_shell allow_symlinked_codex_home analytics approval_policy approvals_reviewer
             apps apps_mcp_product_sku audio auto_review background_terminal_max_timeout browser_use
             chatgpt_base_url check_for_update_on_startup cli_auth_credentials_store cloud code_mode
             compact_prompt computer_use daybreak default_permissions desktop developer_instructions
@@ -24,13 +23,12 @@ pub(super) fn fields(path: &str) -> &'static str {
             model_auto_compact_token_limit_scope model_catalog_json model_context_window model_instructions_file
             model_post_turn_compact_threshold_percent model_provider model_providers model_reasoning_effort
             model_reasoning_summary model_verbosity notice notify openai_base_url orchestrator oss_provider otel
-            permissions personality plan_mode_reasoning_effort plugins profile profiles
+            permissions personality plan_mode_model plan_mode_reasoning_effort plugins profile profiles
             project_doc_fallback_filenames project_doc_max_bytes project_root_markers projects realtime
             responses responses_api_metadata review_model rollout_trace sandbox_mode sandbox_workspace_write
             service_tier shell_environment_policy show_raw_agent_reasoning skills sqlite_home
             suppress_unstable_features_warning thread_unload_delay_secs tool_output_token_limit tool_suggest
             tools tui web_search windows",
-        ),
         "agents" => "* default_subagent_model default_subagent_reasoning_effort enabled interrupt_message
             job_max_runtime_seconds max_concurrent_threads_per_session max_depth max_threads",
         "agents.*" => "config_file description nickname_candidates",
@@ -94,8 +92,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         | "hooks.SubagentStop.hooks.input" | "hooks.UserPromptSubmit.hooks.input"
         | "plugins.*.mcp_servers.*.ema_auth" => "**",
         "experimental_thread_store" | "tool_suggest.disabled_tools" | "tool_suggest.discoverables" => "id type",
-        "features" | "profiles.*.features" => concat!(
-            "agent_message_board agent_message_board_mcp analytics_plan_history api_key_cyber_access_programs
+        "features" | "profiles.*.features" => "agent_message_board agent_message_board_mcp analytics_plan_history api_key_cyber_access_programs
             api_key_model_discovery app_server_websocket_compression apply_patch_freeform
             apply_patch_preserve_line_endings apply_patch_streaming_events apps apps_early_resource_discovery
             apps_mcp_path_override artifact async_compaction async_compaction_root_only auth_elicitation
@@ -153,7 +150,6 @@ pub(super) fn fields(path: &str) -> &'static str {
             view_image wake_on_agent_messages web_search web_search_cached web_search_indexed_default
             web_search_request windows_sandbox_service workspace_dependencies workspace_owner_usage_nudge
             worktrees write_stdin_approval",
-        ),
         "features.apps_mcp_path_override" | "profiles.*.features.apps_mcp_path_override" => "enabled path",
         "features.async_compaction" | "profiles.*.features.async_compaction" => "enabled model_async_compact_threshold_percent",
         "features.code_mode" | "profiles.*.features.code_mode" => "default_exec_yield_time_ms direct_only_tool_namespaces enabled excluded_tool_namespaces
@@ -177,15 +173,13 @@ pub(super) fn fields(path: &str) -> &'static str {
             max_instruction_tokens",
         "features.guardianv3.housekeeper" | "profiles.*.features.guardianv3.housekeeper" => "routing_instructions batch_timeout_ms",
         "features.guardianv3.reviewer" | "profiles.*.features.guardianv3.reviewer" => "retrieval_instructions",
-        "features.multi_agent_v2" | "profiles.*.features.multi_agent_v2" => concat!(
-            "default_wait_timeout_ms disable_direct_message disable_native_tools enabled
+        "features.multi_agent_v2" | "profiles.*.features.multi_agent_v2" => "default_wait_timeout_ms disable_direct_message disable_native_tools enabled
             expose_spawn_agent_model_overrides expose_spawn_agent_service_tier hide_spawn_agent_metadata
             interrupt_at_item_boundary max_concurrent_threads_per_session max_wait_timeout_ms
             message_board_in_memory message_board_remote min_wait_timeout_ms multi_agent_mode_hint_text
             non_code_mode_only preserve_fork_prefix root_agent_usage_hint_text subagent_developer_instructions
             subagent_usage_hint_text tool_namespace usage_hint_enabled
             usage_hint_text wait_agent_enabled",
-        ),
         "features.multi_agent_v2.message_board_remote"
         | "profiles.*.features.multi_agent_v2.message_board_remote" => "bearer_token bearer_token_env_var url",
         "features.network_proxy" | "profiles.*.features.network_proxy" => "allow_local_binding allow_upstream_proxy credential_broker credentials
@@ -193,18 +187,14 @@ pub(super) fn fields(path: &str) -> &'static str {
             enable_socks5_udp enabled mode proxy_url socks_url transparent_tcp unix_sockets",
         "features.network_proxy.credentials.*" | "profiles.*.features.network_proxy.credentials.*" => "auth env header patterns prefix url_prefix_from_env url_prefixes",
         "features.non_prefixed_mcp_tool_names" | "profiles.*.features.non_prefixed_mcp_tool_names" => "enabled server_names",
-        "features.rollout_budget" | "profiles.*.features.rollout_budget" => concat!(
-            "enabled enforce_limit limit_budget limit_tokens prefill_token_weight reminder_at_context_start
+        "features.rollout_budget" | "profiles.*.features.rollout_budget" => "enabled enforce_limit limit_budget limit_tokens prefill_token_weight reminder_at_context_start
             reminder_at_remaining_tokens sampling_token_weight",
-        ),
         "features.runtime_agent_instances" | "features.sleep_tool"
         | "profiles.*.features.runtime_agent_instances" | "profiles.*.features.sleep_tool" => "enabled mode",
         "features.send_message_to_user_async" | "profiles.*.features.send_message_to_user_async" => "direct_only root_agent subagents",
-        "features.token_budget" | "profiles.*.features.token_budget" => concat!(
-            "auto_compact_fallback_buffer_tokens auto_compact_fallback_prompt context_window_as_tool_output
+        "features.token_budget" | "profiles.*.features.token_budget" => "auto_compact_fallback_buffer_tokens auto_compact_fallback_prompt context_window_as_tool_output
             enabled guidance_message reminder_message_template
             reminder_threshold_tokens use_history_notes_extension",
-        ),
         "features.tool_registry" | "profiles.*.features.tool_registry" => "error_on_tool_collisions turn_metadata_includes_tool_info",
         "ghost_snapshot" => "disable_warnings ignore_large_untracked_dirs ignore_large_untracked_files
             ignore_untracked_files_over_bytes large_untracked_dir_warning_threshold",
@@ -290,7 +280,7 @@ pub(super) fn fields(path: &str) -> &'static str {
             include_collaboration_mode_instructions include_environment_context include_environment_context_time
             include_permissions_instructions js_repl_node_module_dirs js_repl_node_path model model_catalog_json
             model_instructions_file model_provider model_reasoning_effort model_reasoning_summary
-            model_verbosity oss_provider personality plan_mode_reasoning_effort sandbox_mode service_tier tools
+            model_verbosity oss_provider personality plan_mode_model plan_mode_reasoning_effort sandbox_mode service_tier tools
             tui web_search windows",
         "profiles.*.tools" | "tools" => "experimental_request_user_input update_plan web_search",
         "profiles.*.tools.web_search" | "tools.web_search" => "allowed_domains context_size location",
@@ -309,7 +299,7 @@ pub(super) fn fields(path: &str) -> &'static str {
         "tui" => "agents_overview_grouping alternate_screen animations auto_recap collapse_turn_details copy_on_select
             copy_on_select_clear_selection default_hosts disable_paste_burst effects fullscreen_transcript
             keymap model_availability_nux mouse_scroll_speed notification_condition notification_method
-            notifications pet pet_anchor presets question_esc_back raw_output_mode rendering resume_cwd
+            notifications peer_message_approval_mode pet pet_anchor presets question_esc_back raw_output_mode rendering resume_cwd
             right_click_paste screen_reader_detection_done session_picker_view show_server_version_notice
             show_tooltips sidebar_width_percent status_line status_line_provider status_line_use_colors
             terminal_resize_reflow_max_rows terminal_title theme vim_mode_default whimsy",

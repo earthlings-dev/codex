@@ -176,7 +176,7 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: Compac
             let candidate = take_ready(&sess, &turn).await.expect("published candidate");
             let mut client_session = sess.services.model_client.new_session();
             assert!(
-                crate::compact_remote_v2::run_inline_remote_auto_compact_task(
+                crate::compact_remote_v2::run_inline_remote_compact_task(
                     Arc::clone(&sess),
                     Arc::clone(&next_step),
                     next_step,
@@ -196,6 +196,8 @@ async fn cancelled_turn_skips_launch_but_preserves_existing_work(trigger: Compac
                 Arc::clone(&sess),
                 next_step,
                 world_state,
+                CompactionTrigger::Manual,
+                CompactionReason::UserRequested,
             )
             .await
             .expect("manual compaction reuses the completed request");

@@ -51,6 +51,7 @@ pub(crate) struct ThreadView {
     pub(crate) backtrack: BacktrackState,
     /// Rebuild terminal scrollback from retained cells on the next draw after backtracking.
     pub(crate) backtrack_render_pending: bool,
+    pub(super) idle_compaction: super::idle_compaction::IdleCompaction,
     pub(super) recap: RecapState,
 }
 
@@ -125,6 +126,7 @@ impl ThreadView {
             skill_load_warnings: SkillLoadWarningState::default(),
             backtrack: BacktrackState::default(),
             backtrack_render_pending: false,
+            idle_compaction: Default::default(),
             recap: RecapState::default(),
         }
     }

@@ -268,6 +268,9 @@ mod tests {
                 "mcp_servers = { 'example.org' = { env = { OTHER = 'value' } } }",
                 "use_legacy_landlock=true",
                 "tui.whimsy=false",
+                "tui.peer_message_approval_mode='approve'",
+                "plan_mode_model='planning-model'",
+                "profiles.dev.plan_mode_model='profile-planning-model'",
                 "hooks.Stop=[{hooks=[{command_windows='example'}]}]",
                 "permissions.local.filesystem = { '/tmp/example' = 'read' }",
                 "skills.config = [{path='example', enabled=true}]",
@@ -287,10 +290,13 @@ mod tests {
                 "mcp_servers.*.env.*".to_string(),
                 "mcp_servers.*.http_headers_helper_env_vars".to_string(),
                 "permissions.*.filesystem.*".to_string(),
+                "plan_mode_model".to_string(),
                 "profiles.*.features.guardianv3.shadow_enabled".to_string(),
+                "profiles.*.plan_mode_model".to_string(),
                 "skills.config.enabled".to_string(),
                 "skills.config.path".to_string(),
                 "tui.effects.starfield".to_string(),
+                "tui.peer_message_approval_mode".to_string(),
             ])
         );
     }
