@@ -204,12 +204,12 @@ async fn reconnect_restores_history_permissions_and_resumes_unsent_input() -> Re
         session.remember_task_tool_thread(id);
         let transport = crate::dynamic_tools_mcp::ThreadToolTransport::Mcp(Arc::new(
             crate::dynamic_tools_mcp::DynamicToolMcpServer::start(
-                session.request_handle(),
+                (session.request_handle(), app.app_event_tx.clone()),
                 codex_app_server_protocol::ThreadStartParams::default(),
                 app.config.features.get().clone(),
-                app.app_event_tx.clone(),
                 app.dynamic_tool_status_updates.clone(),
                 /*worktrees*/ None,
+                codex_config::types::AppToolApproval::Prompt,
                 /*sidebar_backend*/ None,
             )
             .await?,

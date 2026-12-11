@@ -257,6 +257,7 @@ pub(crate) use new_session::has_launch_setting;
 mod archived_thread;
 mod clipboard;
 mod footer_selection;
+mod idle_compaction;
 mod native_history;
 mod owned_transcript;
 mod pending_interactive_replay;

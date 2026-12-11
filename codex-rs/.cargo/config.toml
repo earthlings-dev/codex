@@ -1,3 +1,8 @@
+[build]
+rustc-wrapper = "../../codex-v8/bin/rustc-wrapper"
+# Keep wrapped build scripts separate from Cargo's existing intermediate cache.
+build-dir = "target/codex-v8"
+
 [env]
 # Roughly one arena per four CPUs reduces idle RSS after Linux musl conversations unload.
 JEMALLOC_SYS_WITH_MALLOC_CONF = "narenas_ratio:0.25"

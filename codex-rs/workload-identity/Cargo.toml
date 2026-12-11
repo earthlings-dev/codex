@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 base64 = { workspace = true }
 codex-http-client = { workspace = true }
-prost = "0.14.3"
+prost = "0.14.6"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 spiffe = { workspace = true }

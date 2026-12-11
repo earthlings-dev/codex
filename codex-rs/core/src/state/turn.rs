@@ -20,9 +20,11 @@ use tokio::sync::oneshot;
 use super::TurnTokenUsage;
 use crate::agent::types::AgentExecutionGuard;
 use crate::elicitation::PauseGuard;
+use crate::session::CompactionPrefix;
 use crate::session::SamplingInterrupt;
 use crate::session::TurnInputQueue;
 use crate::session::command_approval::CommandApproval;
+use crate::session::input_wait_compaction::ManualCompactionRequest;
 use crate::session::prompts::Prompts;
 use crate::session::step_context::StepContext;
 use crate::session::turn_context::TurnContext;
@@ -126,6 +128,8 @@ pub(crate) struct RunningTask {
 #[derive(Default)]
 pub(crate) struct TurnState {
     pending_approvals: Arc<PendingApprovals>,
+    pub(crate) history_before_turn: Option<CompactionPrefix>,
+    pub(crate) manual_compaction: Arc<ManualCompactionRequest>,
     pending_elicitations: HashMap<(String, RequestId), oneshot::Sender<ElicitationResponse>>,
     pending_dynamic_tools: HashMap<String, oneshot::Sender<DynamicToolCallResult>>,
     pub(crate) pending_input: TurnInputQueue,

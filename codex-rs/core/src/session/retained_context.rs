@@ -41,6 +41,10 @@ use super::thread_settings;
 pub(crate) struct PendingUserInput {
     pub(super) tx_response: oneshot::Sender<AcceptedUserInputResponse>,
     pub(super) verify_on_accept: Option<RequestUserInputEvent>,
+    pub(super) turn_id: String,
+    pub(crate) compaction:
+        Option<oneshot::Sender<super::input_wait_compaction::InputWaitCompaction>>,
+    pub(super) answer_admitted: tokio_util::sync::CancellationToken,
 }
 
 pub(super) struct AcceptedUserInputResponse {

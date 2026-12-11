@@ -11,7 +11,8 @@ use anyhow::ensure;
 use rama_core::Service;
 use rama_core::error::BoxError;
 use rama_core::extensions::ExtensionsRef;
-use rama_core::stream::rewind::Rewind;
+use rama_core::io::rewind::Rewind;
+use rama_core::rt::Executor;
 use rama_http::Body;
 use rama_http::Method;
 use rama_http::Request;
@@ -22,10 +23,11 @@ use rama_http_backend::client::HttpConnector;
 use rama_net::Protocol;
 use rama_net::address::HostWithPort;
 use rama_net::address::ProxyAddress;
+use rama_net::client::ConnectorTarget;
 use rama_net::client::EstablishedClientConnection;
-use rama_net::stream::ClientSocketInfo;
+use rama_net::stream::SocketInfo;
+use rama_net::uri::Uri;
 use rama_tcp::TcpStream;
-use std::pin::Pin;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,7 +40,7 @@ impl FromStr for TcpUpstreamProxy {
     type Err = anyhow::Error;
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        let endpoint: HostWithPort = raw.parse()?;
+        let endpoint: HostWithPort = raw.parse().map_err(anyhow::Error::from_boxed)?;
         ensure!(
             endpoint.port != 0,
             "TCP upstream proxy port must be nonzero"
@@ -73,7 +75,7 @@ impl TcpUpstreamProxy {
             {
                 return Err("IP destination cannot use the TCP upstream proxy".into());
             }
-            HostWithPort::new(ip.into(), target.port).to_string()
+            HostWithPort::new(ip.into(), target.port)
         } else {
             if host == "localhost"
                 || host.ends_with(".localhost")
@@ -81,13 +83,15 @@ impl TcpUpstreamProxy {
             {
                 return Err("destination requires local address enforcement".into());
             }
-            target.to_string()
+            target.clone()
         };
+        let authority = Uri::from_authority_form(authority.into());
         let request = Request::builder()
             .method(Method::CONNECT)
             .version(Version::HTTP_11)
-            .uri(&authority)
-            .header(HOST, &authority)
+            .header(HOST, authority.to_string())
+            .uri(authority)
+            .extension(ConnectorTarget(self.0.clone()))
             .extension(ProxyAddress {
                 protocol: Some(Protocol::HTTP),
                 address: self.0.clone(),
@@ -97,17 +101,19 @@ impl TcpUpstreamProxy {
         // A fresh request carries only the trusted next hop. Rama dials that endpoint and
         // retains bytes read past the CONNECT headers in the upgraded stream.
         tokio::time::timeout(Duration::from_secs(10), async {
-            let connector = HttpConnector::new(TargetCheckedTcpConnector::new(state.clone()));
+            let connector = HttpConnector::new(
+                TargetCheckedTcpConnector::new(state.clone()),
+                Executor::default(),
+            );
             let EstablishedClientConnection { input, conn } = connector.serve(request).await?;
             // Also reject the proxy's actual IP when provisioning supplied a hostname.
             if same_port && let Some(ip) = target_ip {
                 let peer = conn
                     .extensions()
-                    .get::<ClientSocketInfo>()
+                    .get_ref::<SocketInfo>()
                     .ok_or("missing TCP upstream peer address")?
-                    .0
                     .peer_addr();
-                if ip.to_canonical() == peer.ip().to_canonical() {
+                if ip.to_canonical() == peer.ip_addr.to_canonical() {
                     return Err("cannot tunnel back into the TCP upstream proxy".into());
                 }
             }
@@ -117,12 +123,9 @@ impl TcpUpstreamProxy {
             }
             let stream = upgrade::handle_upgrade(response).await?;
             let parts = stream
-                .downcast::<Pin<Box<TcpStream>>>()
+                .downcast::<TcpStream>()
                 .map_err(|_| "unexpected transport for HTTP CONNECT")?;
-            Ok(Rewind::new_buffered(
-                *Pin::into_inner(parts.io),
-                parts.read_buf,
-            ))
+            Ok(Rewind::new_buffered(parts.io, parts.read_buf))
         })
         .await?
     }

@@ -54,7 +54,7 @@ hyper = { workspace = true }
 hyper-util = { workspace = true }
 notify = { workspace = true }
 opentelemetry = { workspace = true }
-prost = "0.14.3"
+prost = "0.14.6"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -97,7 +97,7 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-h2 = "0.4.19"
+h2 = "0.4.21"
 anyhow = { workspace = true }
 codex-exec-server-test-support = { workspace = true }
 codex-test-binary-support = { workspace = true }
@@ -111,7 +111,7 @@ rcgen = { workspace = true }
 rustls = { workspace = true }
 serial_test = { workspace = true }
 tempfile = { workspace = true }
-test-case = "3.3.1"
+test-case = "3.4.1"
 tokio = { workspace = true, features = ["test-util"] }
 tracing-opentelemetry = { workspace = true }
 tracing-subscriber = { workspace = true }

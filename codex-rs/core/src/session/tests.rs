@@ -10166,7 +10166,7 @@ async fn conflicting_ready_environment_root_ids_keep_first_location() {
                 environment_id: environment_id.clone(),
                 cwd: local_environment.cwd().clone(),
                 workspace_roots: local_environment.workspace_roots().to_vec(),
-                config: EnvironmentConfigState::Ready(environment_config.clone()),
+                config: EnvironmentConfigState::Ready(environment_config),
             },
             EnvironmentConfigOrigin::Owner,
             Arc::new(
@@ -12162,7 +12162,7 @@ async fn remote_compaction_v2_retains_only_the_selected_step(first_attempt: Firs
     };
     let requests = responses::mount_response_sequence(&server, replies).await;
     let mut client_session = session.services.model_client.new_session();
-    crate::compact_remote_v2::run_inline_remote_auto_compact_task(
+    crate::compact_remote_v2::run_inline_remote_compact_task(
         Arc::clone(&session),
         Arc::clone(&primary),
         Arc::clone(&fallback),

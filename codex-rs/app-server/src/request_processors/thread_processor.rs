@@ -951,9 +951,44 @@ impl ThreadRequestProcessor {
         request_id: &ConnectionRequestId,
         params: ThreadCompactStartParams,
     ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
-        self.thread_compact_start_inner(request_id, params)
-            .await
-            .map(|response| Some(response.into()))
+        self.submit_compaction(request_id, &params.thread_id, Op::Compact)
+            .await?;
+        Ok(Some(ThreadCompactStartResponse {}.into()))
+    }
+
+    pub(crate) async fn thread_compact_in_place(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: ThreadCompactInPlaceParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        self.submit_compaction(request_id, &params.thread_id, Op::CompactInPlace)
+            .await?;
+        Ok(Some(ThreadCompactInPlaceResponse {}.into()))
+    }
+
+    pub(crate) async fn thread_compact_if_idle(
+        &self,
+        request_id: &ConnectionRequestId,
+        params: ThreadCompactIfIdleParams,
+    ) -> Result<Option<ClientResponsePayload>, JSONRPCErrorError> {
+        let ThreadCompactIfIdleParams {
+            thread_id,
+            previous_turn_id,
+            model,
+            start_before,
+        } = params;
+        let turn_id = self
+            .submit_compaction(
+                request_id,
+                &thread_id,
+                Op::CompactIfIdle {
+                    previous_turn_id,
+                    model,
+                    start_before,
+                },
+            )
+            .await?;
+        Ok(Some(ThreadCompactIfIdleResponse { turn_id }.into()))
     }
 
     pub(crate) async fn thread_background_terminals_clean(
@@ -2688,23 +2723,21 @@ impl ThreadRequestProcessor {
         })
     }
 
-    async fn thread_compact_start_inner(
+    async fn submit_compaction(
         &self,
         request_id: &ConnectionRequestId,
-        params: ThreadCompactStartParams,
-    ) -> Result<ThreadCompactStartResponse, JSONRPCErrorError> {
-        let ThreadCompactStartParams { thread_id } = params;
-
-        let (_, thread) = self.load_thread(&thread_id).await?;
+        thread_id: &str,
+        op: Op,
+    ) -> Result<String, JSONRPCErrorError> {
+        let (_, thread) = self.load_thread(thread_id).await?;
         ensure_direct_input_allowed(thread.as_ref()).await?;
         self.config_manager
             .check_thread_model_provider(thread.config().await.as_ref())
             .await
             .map_err(|error| config_load_error(&error))?;
-        self.submit_core_op(request_id, thread.as_ref(), Op::Compact)
+        self.submit_core_op(request_id, thread.as_ref(), op)
             .await
-            .map_err(|err| internal_error(format!("failed to start compaction: {err}")))?;
-        Ok(ThreadCompactStartResponse {})
+            .map_err(|err| internal_error(format!("failed to start compaction: {err}")))
     }
 
     async fn thread_background_terminals_clean_inner(
