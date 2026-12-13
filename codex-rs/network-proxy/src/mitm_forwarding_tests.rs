@@ -10,11 +10,12 @@ use crate::mitm_hook::MitmHookConfig;
 use crate::mitm_hook::MitmHookMatchConfig;
 use crate::runtime::network_proxy_state_for_policy;
 use pretty_assertions::assert_eq;
-use rama_tls_rustls::dep::pki_types::PrivateKeyDer;
-use rama_tls_rustls::dep::pki_types::pem::PemObject;
-use rama_tls_rustls::dep::rcgen::CertificateParams;
-use rama_tls_rustls::dep::rcgen::KeyPair;
+use rama_core::rt::Executor;
 use rama_tls_rustls::dep::tokio_rustls::TlsAcceptor;
+use rcgen::CertificateParams;
+use rcgen::KeyPair;
+use rustls_pki_types::PrivateKeyDer;
+use rustls_pki_types::pem::PemObject;
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::path::Path;
@@ -58,11 +59,15 @@ async fn tls_origin_with_hook(
         .expect("trust origin certificate");
     let key =
         PrivateKeyDer::from_pem_slice(key.serialize_pem().as_bytes()).expect("parse origin key");
-    let mut server_config =
-        rustls::ServerConfig::builder_with_protocol_versions(rustls::ALL_VERSIONS)
-            .with_no_client_auth()
-            .with_single_cert(vec![cert.der().clone()], key)
-            .expect("origin TLS configuration");
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap();
+    let mut server_config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(rustls::ALL_VERSIONS)
+        .expect("origin TLS versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.der().clone()], key)
+        .expect("origin TLS configuration");
     server_config.alpn_protocols = vec![alpn.to_vec()];
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
@@ -122,7 +127,7 @@ async fn tls_origin_with_hook(
         policy: MitmPolicyContext {
             target_host: "localhost".to_string(),
             target_port: port,
-            scheme: Scheme::HTTPS,
+            scheme: Protocol::HTTPS,
             mode: NetworkMode::Full,
             app_state,
         },
@@ -311,7 +316,7 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
                     Ok::<_, std::convert::Infallible>(Response::new(Body::empty()))
                 }
             });
-            HttpServer::h2(Executor::default())
+            HttpServer::new_h2(Executor::default())
                 .service(service)
                 .serve(ServiceInput::new(stream))
                 .await
@@ -321,7 +326,8 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
 
     let auth = guest_authorization("s3", "host;x-amz-date");
     for (extra_headers, status) in [
-        ("Content-Length: 1\r\nTransfer-Encoding: chunked\r\n", 403),
+        // Rama normalizes chunked framing before the signing service, regardless of header order.
+        ("Content-Length: 1\r\nTransfer-Encoding: chunked\r\n", 200),
         ("Transfer-Encoding: gzip, chunked\r\n", 403),
         (
             "Transfer-Encoding: chunked\r\nConnection: Authorization\r\n",
@@ -335,8 +341,6 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
             "Transfer-Encoding: chunked\r\nContent-Encoding: aws-chunked\r\nConnection: content-encoding\r\n",
             403,
         ),
-        // Rama discards Content-Length when it appears after Transfer-Encoding.
-        // Verify that the retained chunk framing and the signed payload agree.
         (
             "Transfer-Encoding: chunked\r\nContent-Length: 1\r\nKeep-Alive: timeout=5\r\nSec-WebSocket-Key: test\r\n",
             200,
@@ -348,7 +352,7 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
             move |request| handle_mitm_request(request, Arc::clone(&context))
         });
         let guest_server = tokio::spawn(async move {
-            HttpServer::http1()
+            HttpServer::new_http1(Executor::default())
                 .service(handler)
                 .serve(ServiceInput::new(io))
                 .await
@@ -374,25 +378,29 @@ async fn signs_only_supported_http1_requests_for_an_http2_origin() {
             String::from_utf8_lossy(&response)
         );
     }
-    let (parts, body) = received.try_recv().expect("one allowed request");
-    assert!(received.try_recv().is_err());
-    assert_eq!(parts.version, rama_http::Version::HTTP_2);
-    assert_eq!(body.as_ref(), b"abc");
-    assert_eq!(
-        parts.headers["x-amz-content-sha256"],
-        format!("{:x}", sha2::Sha256::digest(&body))
-    );
-    let authorization = parts.headers["authorization"].to_str().expect("signature");
-    let (fields, _) = authorization
-        .split_once("SignedHeaders=")
-        .expect("signed fields")
-        .1
-        .split_once(',')
-        .expect("signature suffix");
-    for name in fields.split(';') {
-        // HTTP/2 transports Host in :authority.
-        assert!(name == "host" || parts.headers.contains_key(name), "{name}");
+    for _ in 0..2 {
+        let (parts, body) = received.try_recv().expect("forwarded normalized request");
+        assert_eq!(parts.version, rama_http::Version::HTTP_2);
+        assert!(!parts.headers.contains_key("transfer-encoding"));
+        assert_eq!(parts.headers["content-length"], "3");
+        assert_eq!(body.as_ref(), b"abc");
+        assert_eq!(
+            parts.headers["x-amz-content-sha256"],
+            format!("{:x}", sha2::Sha256::digest(&body))
+        );
+        let authorization = parts.headers["authorization"].to_str().expect("signature");
+        let (fields, _) = authorization
+            .split_once("SignedHeaders=")
+            .expect("signed fields")
+            .1
+            .split_once(',')
+            .expect("signature suffix");
+        for name in fields.split(';') {
+            // HTTP/2 transports Host in :authority.
+            assert!(name == "host" || parts.headers.contains_key(name), "{name}");
+        }
     }
+    assert!(received.try_recv().is_err());
     origin.abort();
 }
 

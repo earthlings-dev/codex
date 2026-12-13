@@ -892,7 +892,7 @@ impl App {
                 Ok(true)
             }
             AppCommand::Compact => {
-                app_server.thread_compact_start(thread_id).await?;
+                app_server.thread_compact_in_place(thread_id).await?;
                 Ok(true)
             }
             AppCommand::SetThreadName { name } => {
@@ -1247,11 +1247,8 @@ impl App {
         if self.current_displayed_thread_id() == Some(thread_id)
             && let ServerNotification::TurnCompleted(notification) = &notification
         {
-            let now = Instant::now();
-
-            self.recap
-                .note_turn_finished(&notification.turn.status, now);
-            self.schedule_recap_check(thread_id, now);
+            self.note_recap_turn_completed(thread_id, &notification.turn)
+                .await;
         }
         let misalignment_policy_violation =
             match &notification {

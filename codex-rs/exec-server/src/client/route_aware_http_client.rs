@@ -360,7 +360,7 @@ impl RouteAwareHttpRequestRunner {
                 }
                 None => header.value,
             };
-            let value = HeaderValue::from_str(&value).map_err(|error| {
+            let value = HeaderValue::from_bytes(value.as_bytes()).map_err(|error| {
                 invalid_params(format!(
                     "http/request header value is invalid for {}: {error}",
                     header.name

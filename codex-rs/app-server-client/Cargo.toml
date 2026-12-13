@@ -42,7 +42,7 @@ tracing = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
-h2 = "0.4.19"
+h2 = "0.4.21"
 http = { workspace = true }
 codex-uds = { workspace = true }
 tokio-tungstenite = { workspace = true }

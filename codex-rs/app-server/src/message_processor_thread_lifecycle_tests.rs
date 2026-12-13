@@ -44,6 +44,148 @@ use tempfile::TempDir;
 use tokio::time::timeout;
 
 #[tokio::test]
+async fn app_server_compacts_a_catalog_model_after_the_last_client_disconnects() -> Result<()> {
+    core_test_support::skip_if_no_network!(Ok(()));
+    let model = "test-catalog-future-model";
+    let (server, mut responses_sent) = start_streaming_sse_server(vec![
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("seed"),
+                responses::ev_assistant_message("seed", "Saved the conversation state."),
+                responses::ev_completed_with_tokens("seed", /*total_tokens*/ 20_300),
+            ]),
+        }],
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("compacted"),
+                json!({
+                    "type": "response.output_item.done",
+                    "item": {"type": "compaction", "encrypted_content": "COMPACTED"}
+                }),
+                responses::ev_completed_with_tokens("compacted", /*total_tokens*/ 200),
+            ]),
+        }],
+    ])
+    .await;
+    let home = TempDir::new()?;
+    let catalog_path = home.path().join("catalog.json");
+    let mut catalog = codex_models_manager::bundled_models_response()?;
+    catalog.models.truncate(1);
+    catalog.models[0].slug = model.to_string();
+    std::fs::write(&catalog_path, serde_json::to_vec(&catalog)?)?;
+
+    MockResponsesConfig::new(server.uri())
+        .with_model(model)
+        .with_root_config("thread_unload_delay_secs = 1\nmodel_context_window = 100000\nmodel_auto_compact_token_limit = 200000")
+        .with_root_config(&format!("model_catalog_json = {}", toml::Value::String(catalog_path.to_string_lossy().into_owned())))
+        .with_provider_config("supports_websockets = false\n[model_providers.mock_provider.capabilities]\nremote_compaction = 'v2'")
+        .write(home.path())?;
+    let config = Arc::new(
+        ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await?,
+    );
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
+    let (processor, mut outgoing) = build_test_processor(config, auth).await;
+    let client_id = ConnectionId(1);
+    let client = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
+    let result: Result<()> = async {
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            json!({"id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": "desktop-test", "version": "1"}
+            }}),
+        )
+        .await;
+        let _: InitializeResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 1).await;
+        processor
+            .connection_initialized(client_id, client.request_attestation())
+            .await;
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            json!({"id": 2, "method": "thread/start", "params": {"ephemeral": true}}),
+        )
+        .await;
+        let started: ThreadStartResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 2).await;
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            json!({"id": 3, "method": "turn/start", "params": {
+                "threadId": started.thread.id,
+                "input": [{"type": "text", "text": "Seed conversation"}]
+            }}),
+        )
+        .await;
+        let start: TurnStartResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 3).await;
+        timeout(Duration::from_secs(/*secs*/ 10), async {
+            loop {
+                let envelope = outgoing
+                    .recv()
+                    .await
+                    .context("app-server event stream closed")?;
+                if let OutgoingEnvelope::ToConnection {
+                    message: OutgoingMessage::AppServerNotification(notification),
+                    ..
+                } = envelope
+                    && let ServerNotification::TurnCompleted(completed) = notification.notification
+                    && completed.turn.id == start.turn.id
+                {
+                    assert_eq!(
+                        completed.turn.status,
+                        codex_app_server_protocol::TurnStatus::Completed
+                    );
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await
+        .context("app-server did not report the seed turn's completion")??;
+        processor.connection_closed(client_id, &client).await;
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(/*secs*/ 19 * 60)).await;
+        let requests_before_target = server.requests().await.len();
+        tokio::time::advance(Duration::from_secs(/*secs*/ 60)).await;
+        tokio::time::resume();
+        assert_eq!(requests_before_target, 1);
+
+        let compaction_sent = responses_sent
+            .pop()
+            .context("compaction response fixture")?;
+        timeout(Duration::from_secs(/*secs*/ 10), compaction_sent)
+            .await
+            .context("server did not compact after the client disconnected")??;
+        let requests = server.requests().await;
+        let compact: serde_json::Value = serde_json::from_slice(&requests[1])?;
+        assert_eq!(compact["model"], json!(model));
+        assert!(compact["input"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item["type"] == "compaction_trigger")
+        }));
+        Ok(())
+    }
+    .await;
+    drop(outgoing);
+    processor.clear_runtime_references();
+    processor.shutdown_threads().await;
+    server.shutdown().await;
+    result
+}
+
+#[tokio::test]
 async fn thread_start_unloads_after_requesting_connection_closes_during_mcp_startup() -> Result<()>
 {
     let server = create_mock_responses_server_sequence_unchecked(Vec::new()).await;

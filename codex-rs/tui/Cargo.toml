@@ -156,18 +156,18 @@ libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"
-objc2 = "0.6.3"
+objc2 = "0.6.5"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSPasteboard", "NSPasteboardItem", "NSWorkspace"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDateFormatter", "NSEnumerator", "NSFormatter", "NSLocale", "NSString"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.31.3", features = ["socket"] }
+nix = { version = "0.31.4", features = ["socket"] }
 wl-clipboard-rs = { workspace = true }
 # Keep the same executor features as the credential store, which also uses zbus.
 zbus = "4.4.0"
 
 [target.'cfg(windows)'.dependencies]
-clipboard-win = "5.4.3"
+clipboard-win = "5.5.0"
 image = { workspace = true, features = ["bmp"] }
 which = { workspace = true }
 windows-sys = { workspace = true, features = [

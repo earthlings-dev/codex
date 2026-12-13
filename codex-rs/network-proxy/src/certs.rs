@@ -5,23 +5,23 @@ use anyhow::anyhow;
 use base64::Engine as _;
 use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_home_dir::find_codex_home;
-use rama_net::tls::ApplicationProtocol;
-use rama_tls_rustls::dep::pki_types::CertificateDer;
-use rama_tls_rustls::dep::pki_types::PrivateKeyDer;
-use rama_tls_rustls::dep::pki_types::pem::PemObject;
-use rama_tls_rustls::dep::rcgen::BasicConstraints;
-use rama_tls_rustls::dep::rcgen::CertificateParams;
-use rama_tls_rustls::dep::rcgen::DistinguishedName;
-use rama_tls_rustls::dep::rcgen::DnType;
-use rama_tls_rustls::dep::rcgen::ExtendedKeyUsagePurpose;
-use rama_tls_rustls::dep::rcgen::IsCa;
-use rama_tls_rustls::dep::rcgen::Issuer;
-use rama_tls_rustls::dep::rcgen::KeyPair;
-use rama_tls_rustls::dep::rcgen::KeyUsagePurpose;
-use rama_tls_rustls::dep::rcgen::PKCS_ECDSA_P256_SHA256;
-use rama_tls_rustls::dep::rcgen::SanType;
+use rama_tls::server::ServerAuthData;
+use rama_tls::server::TlsServerConfig;
 use rama_tls_rustls::dep::rustls;
-use rama_tls_rustls::server::TlsAcceptorData;
+use rcgen::BasicConstraints;
+use rcgen::CertificateParams;
+use rcgen::DistinguishedName;
+use rcgen::DnType;
+use rcgen::ExtendedKeyUsagePurpose;
+use rcgen::IsCa;
+use rcgen::Issuer;
+use rcgen::KeyPair;
+use rcgen::KeyUsagePurpose;
+use rcgen::PKCS_ECDSA_P256_SHA256;
+use rcgen::SanType;
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::PrivateKeyDer;
+use rustls_pki_types::pem::PemObject;
 use sha2::Digest as _;
 use sha2::Sha256;
 use std::collections::HashMap;
@@ -90,7 +90,7 @@ impl ManagedMitmCa {
         fs::create_dir_all(proxy_dir)
             .with_context(|| format!("failed to create {}", proxy_dir.display()))?;
 
-        let (certificate_pem, private_key) = generate_ca()?;
+        let ca = generate_ca()?;
         let artifact_lock = match lock_managed_ca_artifacts(proxy_dir) {
             Ok(lock) => Some(lock),
             Err(err) => {
@@ -98,9 +98,8 @@ impl ManagedMitmCa {
                 None
             }
         };
-        let certificate_path = persist_managed_ca_certificate(proxy_dir, &certificate_pem)?;
-        let issuer = Issuer::from_ca_cert_pem(&certificate_pem, private_key)
-            .context("failed to parse managed MITM CA certificate")?;
+        let certificate_path = persist_managed_ca_certificate(proxy_dir, &ca.certificate_pem)?;
+        let issuer = ca.issuer;
         let artifact_lease = lock_managed_ca_certificate(&certificate_path)?;
         if artifact_lock.is_some() {
             prune_managed_ca_artifacts(proxy_dir);
@@ -171,23 +170,15 @@ impl ManagedMitmCa {
         &self.certificate_path
     }
 
-    pub(super) fn tls_acceptor_data_for_host(&self, host: &str) -> Result<TlsAcceptorData> {
+    pub(super) fn tls_server_config_for_host(&self, host: &str) -> Result<TlsServerConfig> {
         let (cert_pem, key_pem) = issue_host_certificate_pem(host, &self.issuer)?;
         let cert = CertificateDer::from_pem_slice(cert_pem.as_bytes())
             .context("failed to parse host cert PEM")?;
         let key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes())
             .context("failed to parse host key PEM")?;
-        let mut server_config =
-            rustls::ServerConfig::builder_with_protocol_versions(rustls::ALL_VERSIONS)
-                .with_no_client_auth()
-                .with_single_cert(vec![cert], key)
-                .context("failed to build rustls server config")?;
-        server_config.alpn_protocols = vec![
-            ApplicationProtocol::HTTP_2.as_bytes().to_vec(),
-            ApplicationProtocol::HTTP_11.as_bytes().to_vec(),
-        ];
-
-        Ok(TlsAcceptorData::from(server_config))
+        Ok(TlsServerConfig::new()
+            .with_server_auth(ServerAuthData::new(vec![cert], key))
+            .with_alpn_http_auto())
     }
 }
 
@@ -838,7 +829,14 @@ fn remove_inactive_managed_ca_certificate(certificate_path: &Path) {
     }
 }
 
-fn generate_ca() -> Result<(String, KeyPair)> {
+struct GeneratedCa {
+    certificate_pem: String,
+    issuer: Issuer<'static, KeyPair>,
+    #[cfg(test)]
+    private_key_pem: String,
+}
+
+fn generate_ca() -> Result<GeneratedCa> {
     let mut params = CertificateParams::default();
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.key_usages = vec![
@@ -852,10 +850,17 @@ fn generate_ca() -> Result<(String, KeyPair)> {
 
     let key_pair = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256)
         .map_err(|err| anyhow!("failed to generate CA key pair: {err}"))?;
+    #[cfg(test)]
+    let private_key_pem = key_pair.serialize_pem();
     let cert = params
         .self_signed(&key_pair)
         .map_err(|err| anyhow!("failed to generate CA cert: {err}"))?;
-    Ok((cert.pem(), key_pair))
+    Ok(GeneratedCa {
+        certificate_pem: cert.pem(),
+        issuer: Issuer::new(params, key_pair),
+        #[cfg(test)]
+        private_key_pem,
+    })
 }
 
 fn write_atomic_create_new(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
@@ -988,7 +993,8 @@ mod tests {
         ensure_rustls_crypto_provider();
         let dir = tempdir().unwrap();
         let ca = ManagedMitmCa::create(dir.path()).unwrap();
-        ca.tls_acceptor_data_for_host("example.com").unwrap();
+        let tls_config = ca.tls_server_config_for_host("example.com").unwrap();
+        rama_tls_rustls::server::TlsAcceptorData::try_from(&tls_config).unwrap();
         let mut persisted_files = fs::read_dir(dir.path())
             .unwrap()
             .map(|entry| entry.unwrap().path())
@@ -1014,10 +1020,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let certificate_path = dir.path().join("certificate.pem");
         let private_key_path = dir.path().join("private-key.pem");
-        let (certificate, private_key) = generate_ca().unwrap();
-        let private_key = private_key.serialize_pem();
-        fs::write(&certificate_path, format!("{certificate}{private_key}")).unwrap();
-        fs::write(&private_key_path, private_key).unwrap();
+        let ca = generate_ca().unwrap();
+        fs::write(&certificate_path, ca.certificate_pem + &ca.private_key_pem).unwrap();
+        fs::write(&private_key_path, ca.private_key_pem).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt as _;
@@ -1047,10 +1052,10 @@ mod tests {
         let dir = tempdir().unwrap();
         let certificate_path = dir.path().join("certificate.pem");
         let private_key_path = dir.path().join("private-key.pem");
-        let (certificate, _) = generate_ca().unwrap();
-        let (_, private_key) = generate_ca().unwrap();
+        let certificate = generate_ca().unwrap().certificate_pem;
+        let private_key = generate_ca().unwrap().private_key_pem;
         fs::write(&certificate_path, certificate).unwrap();
-        fs::write(&private_key_path, private_key.serialize_pem()).unwrap();
+        fs::write(&private_key_path, private_key).unwrap();
         fs::set_permissions(&private_key_path, fs::Permissions::from_mode(0o600)).unwrap();
 
         let error = ManagedMitmCa::load_from_files(&NetworkMitmCaConfig {
@@ -1090,9 +1095,8 @@ mod tests {
         let certificate_dir = tempdir().unwrap();
         let artifact_dir = tempdir().unwrap();
         let certificate_path = certificate_dir.path().join("certificate.pem");
-        let (certificate, private_key) = generate_ca().unwrap();
-        let private_key = private_key.serialize_pem();
-        fs::write(&certificate_path, format!("{certificate}{private_key}")).unwrap();
+        let ca = generate_ca().unwrap();
+        fs::write(&certificate_path, ca.certificate_pem + &ca.private_key_pem).unwrap();
 
         let trust_bundle = managed_ca_trust_bundle_for_cert_path_in_dir(
             &certificate_path,
@@ -1121,8 +1125,8 @@ mod tests {
         let certificate_dir = tempdir().unwrap();
         let artifact_dir = tempdir().unwrap();
         let certificate_path = certificate_dir.path().join("certificate.pem");
-        let (certificate, _) = generate_ca().unwrap();
-        let (stale_certificate, _) = generate_ca().unwrap();
+        let certificate = generate_ca().unwrap().certificate_pem;
+        let stale_certificate = generate_ca().unwrap().certificate_pem;
         fs::write(&certificate_path, &certificate).unwrap();
         let inherited_bundle_path = persist_managed_ca_trust_bundle(
             artifact_dir.path(),
@@ -1239,10 +1243,11 @@ mod tests {
         let managed_ca_cert_path = dir.path().join("ca.pem");
         let startup_ca_bundle_path = dir.path().join("startup-ca.pem");
         let startup_ca_dir = dir.path().join("startup-certs");
-        let (managed_ca_cert, _) = generate_ca().unwrap();
-        let (startup_ca_cert, startup_ca_key) = generate_ca().unwrap();
-        let startup_ca_key = startup_ca_key.serialize_pem();
-        let (directory_ca_cert, _) = generate_ca().unwrap();
+        let managed_ca_cert = generate_ca().unwrap().certificate_pem;
+        let startup_ca = generate_ca().unwrap();
+        let startup_ca_cert = startup_ca.certificate_pem;
+        let startup_ca_key = startup_ca.private_key_pem;
+        let directory_ca_cert = generate_ca().unwrap().certificate_pem;
         let mut trusted_ca_der = CertificateDer::from_pem_slice(startup_ca_cert.as_bytes())
             .unwrap()
             .as_ref()
@@ -1303,7 +1308,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let managed_ca_cert_path = dir.path().join("ca.pem");
         let inherited_bundle_path = dir.path().join("ca-bundle-parent.pem");
-        let (managed_ca_cert, _) = generate_ca().unwrap();
+        let managed_ca_cert = generate_ca().unwrap().certificate_pem;
         fs::write(&managed_ca_cert_path, &managed_ca_cert).unwrap();
         fs::write(
             &inherited_bundle_path,

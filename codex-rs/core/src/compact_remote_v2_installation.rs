@@ -14,6 +14,34 @@ use codex_rollout_trace::CompactionCheckpointTracePayload;
 #[path = "compact_remote_v2_installation_tests.rs"]
 mod tests;
 
+/// Install a prepared prefix while retaining the active turn's live suffix.
+pub(crate) async fn install_compaction_prefix(
+    sess: &Arc<Session>,
+    step_context: &Arc<StepContext>,
+    candidate: BackgroundCompactionCandidate,
+    reason: CompactionReason,
+) -> CodexResult<bool> {
+    let world_state = Arc::clone(&candidate.cutoff_world_state);
+    build_and_install_compaction(
+        sess,
+        step_context,
+        step_context,
+        /*client_session*/ None,
+        &world_state,
+        CompactionTurnMetadata::new(
+            reason.trigger(),
+            reason,
+            CompactionImplementation::ResponsesCompactionV2,
+            CompactionPhase::MidTurn,
+        ),
+        &mut CompactionAnalyticsDetails::default(),
+        /*started_item*/ None,
+        Some(candidate),
+        /*response_deadline*/ None,
+    )
+    .await
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_compaction(
     sess: &Arc<Session>,
@@ -26,6 +54,7 @@ pub(super) async fn run_compaction(
     mut started_item: Option<&TurnItem>,
     candidate: Option<BackgroundCompactionCandidate>,
     fallback: CompactionFallback,
+    response_deadline: Option<Instant>,
 ) -> CodexResult<bool> {
     let mut installed_prefix = false;
     if let Some(candidate) = candidate {
@@ -39,6 +68,7 @@ pub(super) async fn run_compaction(
             analytics_details,
             started_item,
             Some(candidate),
+            response_deadline,
         )
         .await?;
         if installed {
@@ -68,6 +98,7 @@ pub(super) async fn run_compaction(
         analytics_details,
         started_item,
         /*candidate*/ None,
+        response_deadline,
     )
     .await;
     match foreground {
@@ -87,6 +118,7 @@ async fn build_and_install_compaction(
     analytics_details: &mut CompactionAnalyticsDetails,
     started_item: Option<&TurnItem>,
     candidate: Option<BackgroundCompactionCandidate>,
+    response_deadline: Option<Instant>,
 ) -> CodexResult<bool> {
     let turn_context = &step_context.turn;
     if let Some(candidate) = &candidate
@@ -134,14 +166,17 @@ async fn build_and_install_compaction(
         let mut request = crate::hook_runtime::sampling::SamplingRequest::new(
             codex_hooks::SamplingKind::ForegroundCompaction,
         );
-        let attempt = run_remote_compact_v2_attempt(
-            &mut request,
-            sess,
-            step_context,
-            &compaction_trace,
-            compaction_metadata,
-            analytics_details,
-            RemoteCompactV2AttemptInput::Foreground(client_session.as_deref_mut()),
+        let attempt = wait_for_compaction_response(
+            response_deadline,
+            run_remote_compact_v2_attempt(
+                &mut request,
+                sess,
+                step_context,
+                &compaction_trace,
+                compaction_metadata,
+                analytics_details,
+                RemoteCompactV2AttemptInput::Foreground(client_session.as_deref_mut()),
+            ),
         )
         .await;
         let (attempt, compaction_turn_context) = match attempt {
@@ -160,14 +195,17 @@ async fn build_and_install_compaction(
                         fallback_turn_context.model_info().slug.as_str(),
                         fallback_turn_context.provider.info().name.as_str(),
                     );
-                let fallback_result = run_remote_compact_v2_attempt(
-                    &mut request,
-                    sess,
-                    replacement_step_context,
-                    &fallback_compaction_trace,
-                    compaction_metadata,
-                    analytics_details,
-                    RemoteCompactV2AttemptInput::Foreground(client_session),
+                let fallback_result = wait_for_compaction_response(
+                    response_deadline,
+                    run_remote_compact_v2_attempt(
+                        &mut request,
+                        sess,
+                        replacement_step_context,
+                        &fallback_compaction_trace,
+                        compaction_metadata,
+                        analytics_details,
+                        RemoteCompactV2AttemptInput::Foreground(client_session),
+                    ),
                 )
                 .await;
                 record_model_fallback(

@@ -12,9 +12,9 @@ use jsonwebtoken::Header as JwtHeader;
 use jsonwebtoken::Validation;
 use pretty_assertions::assert_eq;
 use rama_http::body::util::BodyExt;
-use rama_tls_rustls::dep::pki_types::CertificateDer;
-use rama_tls_rustls::dep::pki_types::ServerName;
 use rama_tls_rustls::dep::tokio_rustls::TlsConnector;
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::ServerName;
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -216,8 +216,13 @@ async fn refreshes_jwt_only_for_its_attached_https_resource() {
     roots
         .add(CertificateDer::from_pem_file(owner.mitm.ca.certificate_path()).unwrap())
         .unwrap();
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap();
     let client = TlsConnector::from(Arc::new(
-        rustls::ClientConfig::builder()
+        rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth(),
     ));

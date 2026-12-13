@@ -609,10 +609,23 @@ async fn mutations_require_explicit_successful_grpc_status() {
             if expect_success {
                 result.unwrap();
             } else {
-                assert!(matches!(
-                    result,
-                    Err(MutationError::OutcomeUnknown(Error::InvalidResponse))
-                ));
+                // Tonic can surface an HTTP 200 stream without a final status as UNKNOWN.
+                let missing_status = initial_status.is_none()
+                    && trailers
+                        .as_ref()
+                        .is_none_or(|trailers| !trailers.contains_key("grpc-status"));
+                assert!(
+                    matches!(
+                        &result,
+                        Err(MutationError::OutcomeUnknown(Error::InvalidResponse))
+                    ) || (missing_status
+                        && matches!(
+                            &result,
+                            Err(MutationError::OutcomeUnknown(Error::Rpc(status)))
+                                if status.code == tonic::Code::Unknown as i32
+                        )),
+                    "{method}: expected an uncertain outcome for a malformed response: {result:?}"
+                );
             }
             fixture.requests.recv().await.unwrap();
             assert!(fixture.requests.try_recv().is_err());

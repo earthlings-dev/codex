@@ -6,6 +6,7 @@ use std::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::App;
+use super::ThreadBufferedEvent;
 use crate::app_event::AppEvent;
 use crate::app_event::RecapTrigger;
 use crate::app_event_sender::AppEventSender;
@@ -19,6 +20,8 @@ use crate::temporary_structured_request::TemporaryThreadKind;
 use crate::temporary_structured_request::run_temporary_structured_turn;
 use crate::temporary_structured_request::start_temporary_thread;
 use crate::temporary_structured_request::unsubscribe_temporary_thread;
+use codex_app_server_protocol::ServerNotification;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::Turn;
 use codex_app_server_protocol::TurnStatus;
 use codex_context_fragments::ContextualUserFragment;
@@ -113,6 +116,24 @@ pub(super) struct RecapRequest {
 }
 
 impl App {
+    pub(super) async fn note_recap_turn_completed(&mut self, thread_id: ThreadId, turn: &Turn) {
+        // Standalone compaction has a streamed item and no final conversation message.
+        if turn.items.is_empty()
+            && let Some(channel) = self.threads.thread_event_channels.get(&thread_id)
+            && channel.store.lock().await.buffer.iter().rev().any(|event| {
+                matches!(event, ThreadBufferedEvent::Notification(notification)
+                    if matches!(notification.as_ref(), ServerNotification::ItemCompleted(item)
+                        if item.turn_id == turn.id
+                            && matches!(item.item.payload, ThreadItemPayload::ContextCompaction { .. })))
+            })
+        {
+            return;
+        }
+        let now = Instant::now();
+        self.recap.note_turn_finished(&turn.status, now);
+        self.schedule_recap_check(thread_id, now);
+    }
+
     fn recap_trigger_enabled(&self, trigger: RecapTrigger) -> bool {
         match trigger {
             RecapTrigger::Automatic => self.local_settings.tui.auto_recap,

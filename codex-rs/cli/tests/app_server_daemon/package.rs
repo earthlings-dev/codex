@@ -58,7 +58,10 @@ fn packaged_daemon_launch(action: &str, initial: InitialDaemon) -> Result<()> {
     std::fs::write(
         package.join("codex-package.json"),
         serde_json::to_vec(&serde_json::json!({
-            "version": env!("CARGO_PKG_VERSION"), "target": target, "entrypoint": "bin/codex"
+            // The fixture represents a local package even in a release checkout.
+            "version": concat!(env!("CARGO_PKG_VERSION"), "-test"),
+            "target": target,
+            "entrypoint": "bin/codex",
         }))?,
     )?;
     if action == "start" && initial == InitialDaemon::Missing {

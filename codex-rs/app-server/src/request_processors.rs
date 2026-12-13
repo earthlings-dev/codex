@@ -201,6 +201,10 @@ use codex_app_server_protocol::ThreadBackgroundTerminalsListResponse;
 use codex_app_server_protocol::ThreadBackgroundTerminalsTerminateParams;
 use codex_app_server_protocol::ThreadBackgroundTerminalsTerminateResponse;
 use codex_app_server_protocol::ThreadClosedNotification;
+use codex_app_server_protocol::ThreadCompactIfIdleParams;
+use codex_app_server_protocol::ThreadCompactIfIdleResponse;
+use codex_app_server_protocol::ThreadCompactInPlaceParams;
+use codex_app_server_protocol::ThreadCompactInPlaceResponse;
 use codex_app_server_protocol::ThreadCompactStartParams;
 use codex_app_server_protocol::ThreadCompactStartResponse;
 use codex_app_server_protocol::ThreadDecrementElicitationParams;
@@ -728,6 +732,7 @@ fn resolve_runtime_workspace_roots(workspace_roots: Vec<AbsolutePathBuf>) -> Vec
 }
 
 pub(crate) mod config_errors;
+mod idle_compaction;
 mod request_errors;
 mod thread_delete;
 mod thread_goal_processor;

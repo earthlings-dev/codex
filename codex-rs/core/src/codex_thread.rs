@@ -515,6 +515,12 @@ impl CodexThread {
         Some(task.turn_context.capture_current_model_info().slug.clone())
     }
 
+    /// Checks whether a client-independent cache maintenance timer is worth keeping.
+    /// Core rechecks eligibility before admitting the ensuing compaction request.
+    pub async fn idle_compaction_eligible(&self) -> bool {
+        self.session.idle_compaction_eligible().await
+    }
+
     pub async fn shutdown_and_wait(&self) -> CodexResult<()> {
         self.io.shutdown_and_wait().await
     }

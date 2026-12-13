@@ -11,16 +11,20 @@ use crate::state::BlockedRequestArgs;
 use crate::state::NetworkProxyState;
 #[cfg(target_os = "macos")]
 use crate::system_dns::SystemDnsResolver;
+use rama_core::Layer;
 use rama_core::Service;
 use rama_core::error::BoxError;
+use rama_core::error::ErrorContext as _;
 use rama_core::error::ErrorExt as _;
-use rama_core::error::OpaqueError;
-use rama_core::extensions::ExtensionsMut;
+use rama_core::error::extra::OpaqueError;
+use rama_core::extensions::Extension;
+use rama_dns::client::DnsConnectorLayer;
+use rama_net::ConnectorTargetInputExt;
+use rama_net::TransportProtocolInputExt;
 use rama_net::address::Host;
 use rama_net::address::HostWithPort;
 use rama_net::address::ProxyAddress;
 use rama_net::client::EstablishedClientConnection;
-use rama_net::transport::TryRefIntoTransportContext;
 use rama_tcp::TcpStream;
 use rama_tcp::client::TcpStreamConnector;
 use rama_tcp::client::service::TcpConnector;
@@ -52,7 +56,7 @@ impl ResolvedTargetsDenied {
 }
 
 /// Metadata from the trusted admission decision, scoped to its logical destination.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Extension)]
 pub(crate) struct DialPolicy {
     target: HostWithPort,
     authorization: HostAuthorization,
@@ -79,7 +83,7 @@ impl DialPolicy {
         extensions: &'a rama_core::extensions::Extensions,
         target: &HostWithPort,
     ) -> Option<&'a Self> {
-        extensions.get::<Self>().filter(|policy| {
+        extensions.get_ref::<Self>().filter(|policy| {
             policy.target.port == target.port
                 && match (&policy.target.host, &target.host) {
                     (Host::Name(a), Host::Name(b)) => a
@@ -115,42 +119,39 @@ impl TargetCheckedTcpConnector {
 
 impl<Input> Service<Input> for TargetCheckedTcpConnector
 where
-    Input: TryRefIntoTransportContext + Send + ExtensionsMut + 'static,
-    Input::Error: Into<BoxError> + Send + Sync + 'static,
+    Input: ConnectorTargetInputExt + TransportProtocolInputExt + Send + 'static,
 {
     type Output = EstablishedClientConnection<TcpStream, Input>;
     type Error = BoxError;
 
     async fn serve(&self, input: Input) -> Result<Self::Output, Self::Error> {
-        let connector = TcpConnector::new();
+        #[cfg(not(target_os = "macos"))]
+        let dns = DnsConnectorLayer::new();
         #[cfg(target_os = "macos")]
-        let connector = connector.with_dns(SystemDnsResolver);
+        let dns = DnsConnectorLayer::with_resolver(SystemDnsResolver);
 
-        if input.extensions().get::<ProxyAddress>().is_some() {
-            return connector.serve(input).await;
+        if input.extensions().get_ref::<ProxyAddress>().is_some() {
+            return dns.into_layer(TcpConnector::new()).serve(input).await;
         }
 
         let target = input
-            .try_ref_into_transport_ctx()
-            .map_err(|err| OpaqueError::from_boxed(err.into()).context("read network target"))?
-            .host_with_port()
-            .ok_or_else(|| OpaqueError::from_display("network target is missing a port"))?;
+            .connector_target()
+            .ok_or_else(|| OpaqueError::from_static_str("network target is missing a port"))
+            .context("read network target")?;
 
         let policy = DialPolicy::for_target(input.extensions(), &target).cloned();
         let attempts = Arc::new(AtomicU8::new(0));
-        let result = connector
-            .with_connector(TargetCheckedStreamConnector {
-                state: self.state.clone(),
-                authorization: policy
-                    .as_ref()
-                    .map_or(HostAuthorization::RequireAllowlist, |policy| {
-                        policy.authorization
-                    }),
-                attempts: attempts.clone(),
-                target,
-            })
-            .serve(input)
-            .await;
+        let connector = TcpConnector::new().with_connector(TargetCheckedStreamConnector {
+            state: self.state.clone(),
+            authorization: policy
+                .as_ref()
+                .map_or(HostAuthorization::RequireAllowlist, |policy| {
+                    policy.authorization
+                }),
+            attempts: attempts.clone(),
+            target,
+        });
+        let result = dns.into_layer(connector).serve(input).await;
         if result.is_err()
             && attempts.load(Ordering::Relaxed) == BLOCKED
             && let Some(policy) = policy
@@ -226,9 +227,7 @@ impl TargetCheckedStreamConnector {
     async fn allows_non_public_target(&self, addr: SocketAddr) -> Result<bool, BoxError> {
         if self.state.allow_local_binding().await.map_err(|err| {
             let err: BoxError = err.into();
-            OpaqueError::from_boxed(err)
-                .context("read network proxy config")
-                .into_boxed()
+            err.context("read network proxy config")
         })? {
             return Ok(true);
         }
@@ -248,9 +247,7 @@ impl TargetCheckedStreamConnector {
             .map(|decision| decision == HostBlockDecision::Allowed)
             .map_err(|err| {
                 let err: BoxError = err.into();
-                OpaqueError::from_boxed(err)
-                    .context("evaluate network proxy target")
-                    .into_boxed()
+                err.context("evaluate network proxy target")
             })
     }
 }
@@ -262,6 +259,7 @@ pub(crate) fn is_non_public_target(host: &Host) -> bool {
             .as_str()
             .trim_end_matches('.')
             .eq_ignore_ascii_case("localhost"),
+        _ => false,
     }
 }
 
@@ -274,6 +272,7 @@ fn target_matches_non_public_addr(host: &Host, addr: std::net::IpAddr) -> bool {
                 .eq_ignore_ascii_case("localhost")
                 && addr.is_loopback()
         }
+        _ => false,
     }
 }
 
@@ -298,8 +297,8 @@ mod tests {
             NetworkProxyConfig::default(),
         )));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request: rama_net::client::Request =
+            rama_net::client::Request::new(HostWithPort::from(target));
         let err = Service::serve(&connector, request)
             .await
             .expect_err("local target should be rejected");
@@ -323,8 +322,8 @@ mod tests {
             },
         )));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request: rama_net::client::Request =
+            rama_net::client::Request::new(HostWithPort::from(target));
         let result = Service::serve(&connector, request).await;
 
         assert!(result.is_ok(), "local target should be allowed: {result:?}");
@@ -341,8 +340,8 @@ mod tests {
         let state = Arc::new(network_proxy_state_for_policy(config));
         let connector = TargetCheckedTcpConnector::new(Arc::clone(&state));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request: rama_net::client::Request =
+            rama_net::client::Request::new(HostWithPort::from(target));
         let result = Service::serve(&connector, request).await;
 
         assert!(
@@ -353,7 +352,7 @@ mod tests {
             .add_denied_domain(&target.ip().to_string())
             .await
             .unwrap();
-        let request = rama_tcp::client::Request::new(HostWithPort::from(target));
+        let request = rama_net::client::Request::new(HostWithPort::from(target));
         assert!(Service::serve(&connector, request).await.is_err());
     }
 
@@ -368,8 +367,8 @@ mod tests {
         let connector =
             TargetCheckedTcpConnector::new(Arc::new(network_proxy_state_for_policy(config)));
 
-        let request: rama_tcp::client::Request =
-            rama_tcp::client::Request::new(HostWithPort::new(Host::LOCALHOST_NAME, target.port()));
+        let request: rama_net::client::Request =
+            rama_net::client::Request::new(HostWithPort::new(Host::LOCALHOST_NAME, target.port()));
         let result = Service::serve(&connector, request).await;
 
         assert!(
@@ -409,12 +408,12 @@ mod tests {
         let admitted_target =
             HostWithPort::new(Host::Name("LOCALHOST.".parse().unwrap()), addr.port());
         let admit = async |decider: Option<Arc<dyn NetworkPolicyDecider>>| {
-            let mut req = rama_tcp::client::Request::new(target.clone());
+            let req = rama_net::client::Request::new(target.clone());
             let decision = evaluate_host_policy_for_dial(
                 &state,
                 decider.as_ref(),
                 &request,
-                Some((&admitted_target, req.extensions_mut())),
+                Some((&admitted_target, req.extensions())),
             )
             .await
             .unwrap();

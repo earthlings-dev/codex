@@ -27,6 +27,7 @@ use codex_app_server_protocol::ThreadItemsListCursor;
 use codex_app_server_protocol::ThreadItemsListParams;
 use codex_app_server_protocol::ThreadItemsListResponse;
 use codex_app_server_protocol::ThreadStatus;
+use codex_config::types::AppToolApproval;
 use codex_context_fragments::side_conversation_boundary;
 use codex_protocol::AgentPath;
 use codex_protocol::items::AgentMessageContent;
@@ -6041,12 +6042,26 @@ async fn archive_current_thread_returns_to_agents() -> Result<()> {
 
 #[tokio::test]
 async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths() -> Result<()> {
-    boxed_future!(local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_scenario())
-        .await
+    boxed_future!(check_local_daemon_mcp_approval_lifecycle(
+        "",
+        AppToolApproval::Prompt
+    ))
+    .await
 }
 
-async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_scenario()
--> Result<()> {
+#[tokio::test]
+async fn local_daemon_approves_peer_messages_without_approving_new_tasks() -> Result<()> {
+    boxed_future!(check_local_daemon_mcp_approval_lifecycle(
+        "[tui]\npeer_message_approval_mode = \"approve\"\n",
+        AppToolApproval::Approve,
+    ))
+    .await
+}
+
+async fn check_local_daemon_mcp_approval_lifecycle(
+    config_suffix: &str,
+    expected_peer_message_approval: AppToolApproval,
+) -> Result<()> {
     let (mut app, events, _ops) = Box::pin(make_test_app_with_channels()).await;
     // Invalid optional worktree settings must preserve both daemon start paths.
     let codex_home = tempdir()?;
@@ -6054,8 +6069,15 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
     app.config.sqlite = SqliteConfig::new_for_testing(codex_home.path().abs());
     std::fs::write(
         codex_home.path().join("config.toml"),
-        "web_search = \"disabled\"\n[desktop]\ngit-worktree-root = 'relative'\n",
+        format!(
+            "web_search = \"disabled\"\n[desktop]\ngit-worktree-root = 'relative'\n{config_suffix}"
+        ),
     )?;
+    app.config.tui_peer_message_approval_mode = ConfigBuilder::default()
+        .codex_home(codex_home.path().to_path_buf())
+        .build()
+        .await?
+        .tui_peer_message_approval_mode;
     // Keep the large lifecycle futures off the Windows test thread's stack.
     let (mut app_server, mut requests, mut proxy) = Box::pin(start_recording_app_server(
         &app.config,
@@ -6137,9 +6159,15 @@ async fn local_daemon_registers_approval_gated_mcp_tools_for_both_start_paths_sc
                 .is_some_and(|header| header.starts_with("Bearer "))
         );
         assert_eq!(server["default_tools_approval_mode"], "approve");
-        for tool in crate::dynamic_tools::DELEGATION_TOOLS {
-            assert_eq!(server["tools"][tool]["approval_mode"], "prompt");
-        }
+        assert_eq!(
+            server["tools"],
+            serde_json::json!({
+                "create_thread": {"approval_mode": "prompt"},
+                "send_message_to_thread": {"approval_mode": expected_peer_message_approval},
+                "fork_thread": {"approval_mode": "prompt"},
+                "create_worktree": {"approval_mode": "approve"}
+            })
+        );
     }
 
     let mcp_url = starts[0]["config"]["mcp_servers.codex_tui"]["url"]

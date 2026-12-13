@@ -7,13 +7,25 @@ use crate::session::TurnInput;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
 use crate::state::TaskKind;
+use crate::turn_timing::now_unix_timestamp_ms;
+use codex_analytics::CompactionReason;
+use codex_analytics::CompactionTrigger;
 use codex_features::Feature;
 use codex_model_provider::RemoteCompactionSupport;
 use codex_user_input::ResolvedUserInput;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct CompactTask;
+pub(crate) struct CompactTask {
+    pub(crate) start_before: Option<i64>,
+}
+
+impl CompactTask {
+    pub(crate) fn before_deadline(self) -> bool {
+        self.start_before
+            .is_none_or(|deadline| now_unix_timestamp_ms() / 1_000 < deadline)
+    }
+}
 
 impl SessionTask for CompactTask {
     fn kind(&self) -> TaskKind {
@@ -40,6 +52,11 @@ impl SessionTask for CompactTask {
         );
         // Preparation errors must reach the task runner, which reports them to the client.
         session.emit_turn_started(&ctx, TaskKind::Compact).await;
+        if !self.before_deadline()
+            || (self.start_before.is_some() && !session.idle_compaction_context_eligible().await)
+        {
+            return Ok(None);
+        }
         session.check_rollout_budget()?;
         let step_context = session
             .capture_step_context(Arc::clone(&ctx), &cancellation_token)
@@ -61,26 +78,32 @@ impl SessionTask for CompactTask {
             return Ok(None);
         }
 
+        if !self.before_deadline() {
+            return Ok(None);
+        }
+        let manual = self.start_before.is_none();
         let result = match ctx.provider.capabilities().remote_compaction {
             RemoteCompactionSupport::V2 => {
-                emit_compact_metric(
-                    &session.services.session_telemetry,
-                    "remote_v2",
-                    /*manual*/ true,
-                );
+                emit_compact_metric(&session.services.session_telemetry, "remote_v2", manual);
                 crate::compact_remote_v2::run_remote_compact_task(
                     session.clone(),
                     step_context,
                     world_state,
+                    if manual {
+                        CompactionTrigger::Manual
+                    } else {
+                        CompactionTrigger::Auto
+                    },
+                    if manual {
+                        CompactionReason::UserRequested
+                    } else {
+                        CompactionReason::IdleCacheWindow
+                    },
                 )
                 .await
             }
             RemoteCompactionSupport::Unsupported => {
-                emit_compact_metric(
-                    &session.services.session_telemetry,
-                    "local",
-                    /*manual*/ true,
-                );
+                emit_compact_metric(&session.services.session_telemetry, "local", manual);
                 let input = vec![ResolvedUserInput::text(
                     ctx.config
                         .compact_prompt

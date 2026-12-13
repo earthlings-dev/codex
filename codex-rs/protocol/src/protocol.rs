@@ -887,6 +887,16 @@ pub enum Op {
     /// to generate a summary which will be returned as an AgentMessage event.
     Compact,
 
+    /// Request manual compaction without interrupting an active turn.
+    CompactInPlace,
+
+    /// Request compaction without interrupting or superseding other work.
+    CompactIfIdle {
+        previous_turn_id: String,
+        model: String,
+        start_before: i64,
+    },
+
     /// Set whether the thread remains eligible for memory generation.
     ///
     /// This persists thread-level memory mode metadata without involving the
@@ -1135,6 +1145,8 @@ impl Op {
             Self::RefreshMcpServers => "refresh_mcp_servers",
             Self::ReloadUserConfig => "reload_user_config",
             Self::Compact => "compact",
+            Self::CompactInPlace => "compact_in_place",
+            Self::CompactIfIdle { .. } => "compact_if_idle",
             Self::SetThreadMemoryMode { .. } => "set_thread_memory_mode",
             Self::Review { .. } => "review",
             Self::ApproveGuardianDeniedAction { .. } => "approve_guardian_denied_action",
@@ -2815,6 +2827,7 @@ pub struct SpendControlLimitSnapshot {
 
 // Includes prompts, tools and space to call compact.
 const BASELINE_TOKENS: i64 = 12000;
+pub const IDLE_COMPACTION_CONTEXT_REMAINING_PERCENT: i64 = 90;
 
 impl TokenUsage {
     pub fn is_zero(&self) -> bool {

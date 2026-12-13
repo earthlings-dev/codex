@@ -846,6 +846,17 @@ impl ChatWidget {
         self.submit_collaboration_mode_settings_update();
     }
 
+    pub(super) fn apply_plan_mode_overrides(&self, mask: &mut CollaborationModeMask) {
+        if mask.mode == Some(ModeKind::Plan) {
+            if let Some(model) = &self.config.plan_mode_model {
+                mask.model = Some(model.clone());
+            }
+            if let Some(effort) = &self.config.plan_mode_reasoning_effort {
+                mask.reasoning_effort = Some(Some(effort.clone()));
+            }
+        }
+    }
+
     /// Update the active collaboration mask.
     ///
     /// When collaboration modes are enabled and a preset is selected,
@@ -857,15 +868,14 @@ impl ChatWidget {
         let previous_mode = self.active_mode_kind();
         let previous_model = self.current_model().to_string();
         let previous_effort = self.effective_reasoning_effort();
-        if mask.mode == Some(ModeKind::Plan)
-            && let Some(effort) = self.config.plan_mode_reasoning_effort.clone()
-        {
-            mask.reasoning_effort = Some(Some(effort));
-        }
+        self.apply_plan_mode_overrides(&mut mask);
         self.active_collaboration_mask = Some(mask);
         self.update_collaboration_mode_indicator();
         if previous_model != self.current_model() {
             self.queue_unavailable_daybreak_disable(self.current_model());
+            if self.config.plan_mode_model.is_some() {
+                self.refresh_effective_service_tier();
+            }
         }
         self.refresh_model_dependent_surfaces();
         let next_mode = self.active_mode_kind();
