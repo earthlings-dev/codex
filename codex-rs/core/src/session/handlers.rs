@@ -486,6 +486,7 @@ async fn compact_if_idle(
     previous_turn_id: String,
     model: String,
     start_before: i64,
+    pending_question_id: Option<uuid::Uuid>,
 ) {
     let task = CompactTask {
         start_before: Some(start_before),
@@ -504,12 +505,14 @@ async fn compact_if_idle(
                 active,
                 &previous_turn_id,
                 &model,
+                pending_question_id,
                 task,
             )
             .await;
             return;
         }
-        if sess.has_outstanding_durable_sleep()
+        if pending_question_id.is_some()
+            || sess.has_outstanding_durable_sleep()
             || sess.input_queue.has_trigger_turn_mailbox_items().await
             || sess.state.lock().await.last_started_turn_id.as_deref() != Some(&previous_turn_id)
         {
@@ -1209,9 +1212,17 @@ pub(super) async fn submission_loop(
                     previous_turn_id,
                     model,
                     start_before,
+                    pending_question_id,
                 } => {
-                    compact_if_idle(&sess, sub.id.clone(), previous_turn_id, model, start_before)
-                        .await;
+                    compact_if_idle(
+                        &sess,
+                        sub.id.clone(),
+                        previous_turn_id,
+                        model,
+                        start_before,
+                        pending_question_id,
+                    )
+                    .await;
                     false
                 }
                 Op::SetThreadMemoryMode { mode } => {

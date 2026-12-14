@@ -8,10 +8,11 @@ use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
 use std::time::Duration;
 use tokio::time::Instant;
+use uuid::Uuid;
 
-// The provider does not expose cache expiry. Use the observed sampling turn's
-// start to estimate the window even when the completion or question arrives late.
-const REQUEST_AFTER_SECS: i64 = 20 * 60;
+const REQUEST_AFTER: Duration = Duration::from_secs(/*secs*/ 20 * 60);
+// The provider does not expose cache expiry. Bound delayed starts from when
+// the thread became idle or began waiting for input.
 const START_BEFORE_SECS: i64 = 29 * 60;
 
 #[derive(Default)]
@@ -22,15 +23,20 @@ pub(super) struct IdleCompaction {
 struct ObservedTurn {
     id: String,
     model: String,
-    started_at: i64,
-    request_at: Option<Instant>,
-    attempted: bool,
+    idle: Option<IdleWindow>,
+}
+
+struct IdleWindow {
+    request_at: Instant,
+    start_before: i64,
+    pending_question_id: Option<Uuid>,
 }
 
 struct DueCompaction {
     previous_turn_id: String,
     model: String,
     start_before: i64,
+    pending_question_id: Option<Uuid>,
 }
 
 impl IdleCompaction {
@@ -38,15 +44,13 @@ impl IdleCompaction {
         match &event.msg {
             EventMsg::TurnStarted(started) => {
                 self.turn = None;
-                if let Some(started_at) = started.started_at
-                    && started.turn_attribution.is_some()
-                {
+                if started.turn_attribution.is_some() {
                     // A short turn can finish before the listener sees its start.
                     let model = match thread.current_turn_model(&event.id).await {
                         Some(model) => model,
                         None => thread.configured_snapshot().await.model,
                     };
-                    self.note_turn_started(event.id.clone(), model, started_at);
+                    self.note_turn_started(event.id.clone(), model);
                 }
             }
             EventMsg::TurnComplete(completed)
@@ -55,12 +59,19 @@ impl IdleCompaction {
                         || completed.time_to_first_token_ms.is_some())
                     && thread.idle_compaction_eligible().await =>
             {
-                self.arm(&event.id, chrono::Utc::now().timestamp());
+                self.arm(
+                    &event.id,
+                    chrono::Utc::now().timestamp(),
+                    /*pending_question_id*/ None,
+                );
             }
-            EventMsg::RequestUserInput(question) if question.turn_id == event.id => {
+            EventMsg::RequestUserInput(question)
+                if question.turn_id == event.id
+                    && let Some(reply_id) = question.reply_id =>
+            {
                 // The tool can ask while its model response is still settling usage.
                 // Core checks the latest usage when the timer submits compaction.
-                self.arm(&event.id, chrono::Utc::now().timestamp());
+                self.arm(&event.id, chrono::Utc::now().timestamp(), Some(reply_id));
             }
             EventMsg::TurnAborted(_) | EventMsg::TurnComplete(_)
                 if self.turn.as_ref().is_some_and(|turn| turn.id == event.id) =>
@@ -71,47 +82,38 @@ impl IdleCompaction {
         }
     }
 
-    fn note_turn_started(&mut self, id: String, model: String, started_at: i64) {
+    fn note_turn_started(&mut self, id: String, model: String) {
         self.turn = Some(ObservedTurn {
             id,
             model,
-            started_at,
-            request_at: None,
-            attempted: false,
+            idle: None,
         });
     }
 
-    fn arm(&mut self, turn_id: &str, now: i64) {
-        let Some(turn) = self.turn.as_mut().filter(|turn| {
-            turn.id == turn_id
-                && !turn.attempted
-                && turn.request_at.is_none()
-                && turn.started_at <= now
-                && now < turn.started_at.saturating_add(START_BEFORE_SECS)
-        }) else {
-            return;
-        };
-        let request_at = turn.started_at.saturating_add(REQUEST_AFTER_SECS);
-        let delay = u64::try_from(request_at.saturating_sub(now)).unwrap_or_default();
-        turn.request_at = Some(Instant::now() + Duration::from_secs(delay));
+    fn arm(&mut self, turn_id: &str, now: i64, pending_question_id: Option<Uuid>) {
+        if let Some(turn) = self.turn.as_mut().filter(|turn| turn.id == turn_id) {
+            turn.idle = Some(IdleWindow {
+                request_at: Instant::now() + REQUEST_AFTER,
+                start_before: now.saturating_add(START_BEFORE_SECS),
+                pending_question_id,
+            });
+        }
     }
 
     pub(super) fn deadline(&self) -> Option<Instant> {
-        self.turn.as_ref()?.request_at
+        Some(self.turn.as_ref()?.idle.as_ref()?.request_at)
     }
 
     fn take_request(&mut self, now: i64) -> Option<DueCompaction> {
         let turn = self.turn.as_mut()?;
-        if turn.request_at? > Instant::now() {
-            return None;
-        }
-        turn.request_at = None;
-        turn.attempted = true;
-        let start_before = turn.started_at.saturating_add(START_BEFORE_SECS);
-        (now < start_before).then(|| DueCompaction {
+        let idle = turn
+            .idle
+            .take_if(|idle| idle.request_at <= Instant::now())?;
+        (now < idle.start_before).then(|| DueCompaction {
             previous_turn_id: turn.id.clone(),
             model: turn.model.clone(),
-            start_before,
+            start_before: idle.start_before,
+            pending_question_id: idle.pending_question_id,
         })
     }
 
@@ -124,6 +126,7 @@ impl IdleCompaction {
             previous_turn_id,
             model,
             start_before,
+            pending_question_id,
         }) = self.take_request(chrono::Utc::now().timestamp())
         else {
             return false;
@@ -145,6 +148,7 @@ impl IdleCompaction {
             previous_turn_id,
             model,
             start_before,
+            pending_question_id,
         };
         match thread.submit(op).await {
             Ok(_) => true,

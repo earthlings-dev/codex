@@ -985,6 +985,7 @@ impl ThreadRequestProcessor {
                     previous_turn_id,
                     model,
                     start_before,
+                    pending_question_id: None,
                 },
             )
             .await?;

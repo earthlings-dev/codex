@@ -69,11 +69,11 @@ impl<T> Pending<T> {
 
     pub(in crate::session) fn find_map<R>(
         &self,
-        mut select: impl FnMut(&mut T) -> Option<R>,
+        mut select: impl FnMut(Uuid, &mut T) -> Option<R>,
     ) -> Option<R> {
         self.entries()
-            .values_mut()
-            .find_map(|entry| select(&mut entry.value))
+            .iter_mut()
+            .find_map(|(&id, entry)| select(id, &mut entry.value))
     }
 
     pub(in crate::session) fn clear(&self) {

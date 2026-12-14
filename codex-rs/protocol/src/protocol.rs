@@ -895,6 +895,8 @@ pub enum Op {
         previous_turn_id: String,
         model: String,
         start_before: i64,
+        /// When scheduled for a live question, admit only that particular wait.
+        pending_question_id: Option<uuid::Uuid>,
     },
 
     /// Set whether the thread remains eligible for memory generation.

@@ -89,6 +89,7 @@ pub(super) async fn notify_pending_question(
     active: &ActiveTurn,
     expected_turn: &str,
     expected_model: &str,
+    pending_question_id: Option<uuid::Uuid>,
     deadline: CompactTask,
 ) {
     let Some(task) = active
@@ -111,8 +112,10 @@ pub(super) async fn notify_pending_question(
     if prefix.len == 0 || step.settings.model_info.slug != expected_model {
         return;
     }
-    if let Some(sender) = active.prompts.questions.find_map(|question| {
-        if question.turn_id == expected_turn {
+    if let Some(sender) = active.prompts.questions.find_map(|id, question| {
+        if question.turn_id == expected_turn
+            && pending_question_id.is_none_or(|pending| pending == id)
+        {
             question.compaction.take()
         } else {
             None
