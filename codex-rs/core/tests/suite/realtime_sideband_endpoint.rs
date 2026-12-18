@@ -257,14 +257,9 @@ async fn existing_call_runtime_auth_reconnects_and_stops(external_headers: bool)
         }
         Ok::<_, anyhow::Error>(())
     }));
-    let case = if external_headers {
-        "private_observer"
-    } else {
-        "public_realtime"
-    };
     run_harness_through_proxy_until(
         &server,
-        &format!("suite::realtime_sideband_endpoint::existing_call_runtime_auth_reconnects_and_stops::{case}"),
+        &core_test_support::runtime_auth::current_case_name()?,
         Some(address),
         &[],
         async move {

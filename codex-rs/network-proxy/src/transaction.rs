@@ -12,10 +12,12 @@ use crate::network_policy::BlockDecisionAuditEventArgs;
 use crate::network_policy::emit_block_decision_audit_event;
 use anyhow::Result;
 use anyhow::ensure;
-use rama_core::extensions::ExtensionsMut as _;
+use rama_core::extensions::ExtensionsRef as _;
 use rama_http::Request;
-use rama_http::uri::Authority;
+use rama_net::address::Authority;
+use rama_net::address::AuthorityRef;
 use rama_net::address::HostWithPort;
+use rama_net::address::OptPort;
 use sha2::Digest as _;
 use sha2::Sha256;
 use std::sync::Arc;
@@ -102,7 +104,7 @@ pub(crate) async fn evaluate(
         state,
         Some(decider),
         request,
-        Some((authority, req.extensions_mut())),
+        Some((authority, req.extensions())),
         Some(transaction),
     )
     .await
@@ -114,11 +116,14 @@ async fn capture(req: &mut Request, request: &NetworkPolicyRequest) -> Result<Ht
         NetworkProtocol::HttpsConnect => ("https", 443),
         NetworkProtocol::Socks5Tcp | NetworkProtocol::Socks5Udp => anyhow::bail!("opaque tunnel"),
     };
-    let matches = |a: &Authority| {
-        !a.as_str().contains('@')
-            && crate::normalize_host(a.host()) == request.host
-            && (a.port_u16() == Some(request.port)
-                || (a.as_str() == a.host() && default_port == request.port))
+    let matches = |a: AuthorityRef<'_>| {
+        a.userinfo().is_none()
+            && crate::normalize_host(&a.host().to_string()) == request.host
+            && match a.port() {
+                OptPort::Set(port) => port == request.port,
+                OptPort::Unset => default_port == request.port,
+                OptPort::Empty => false,
+            }
     };
     let uri = req.uri();
     let mut hosts = req.headers().get_all("host").iter();
@@ -126,17 +131,25 @@ async fn capture(req: &mut Request, request: &NetworkPolicyRequest) -> Result<Ht
         uri.scheme_str().is_none_or(|s| s == scheme)
             && uri.authority().is_none_or(matches)
             && match hosts.next() {
-                Some(h) => matches(&h.to_str()?.parse()?) && hosts.next().is_none(),
+                Some(h) => {
+                    let authority = h
+                        .to_str()?
+                        .parse::<Authority>()
+                        .map_err(anyhow::Error::from_boxed)?;
+                    matches(authority.view()) && hosts.next().is_none()
+                }
                 None => uri.authority().is_some(),
             },
         "request origin mismatch"
     );
     let method = req.method().as_str();
+    let path = uri.path_ref_or_root().as_encoded_str();
     ensure!(
         supported_method(method)
-            && uri.path().starts_with('/')
-            && !uri.path().starts_with("//")
-            && crate::authorization_path::is_safe_for_authorization(uri.path())
+            && !uri.is_asterisk()
+            && path.starts_with('/')
+            && !path.starts_with("//")
+            && crate::authorization_path::is_safe_for_authorization(&path)
             && !req.headers().contains_key("upgrade")
             && !req.headers().contains_key("trailer")
             && req.headers().get("content-length").is_none_or(|length| {
@@ -148,7 +161,7 @@ async fn capture(req: &mut Request, request: &NetworkPolicyRequest) -> Result<Ht
         "unsupported request"
     );
     let method = method.to_owned();
-    let target = uri.path_and_query().map_or("/", |pq| pq.as_str());
+    let target = crate::http_proxy::path_and_query(uri);
     let target_sha256 = format!("{:x}", Sha256::digest(target.as_bytes()));
     let mut headers = Sha256::new();
     let mut names: Vec<_> = req.headers().keys().collect();

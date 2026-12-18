@@ -67,6 +67,15 @@ impl<T> Pending<T> {
         Some(entry.value)
     }
 
+    pub(in crate::session) fn find_map<R>(
+        &self,
+        mut select: impl FnMut(Uuid, &mut T) -> Option<R>,
+    ) -> Option<R> {
+        self.entries()
+            .iter_mut()
+            .find_map(|(&id, entry)| select(id, &mut entry.value))
+    }
+
     pub(in crate::session) fn clear(&self) {
         let entries = std::mem::take(&mut *self.entries());
         drop(entries);

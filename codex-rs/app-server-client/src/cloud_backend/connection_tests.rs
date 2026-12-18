@@ -526,7 +526,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                 2 => response.insert_header("grpc-status", "8"),
                 3 => response.insert_header("grpc-status", "7"),
                 // One completed turn "u".
-                _ => response.set_body_bytes(
+                _ => response.insert_header("grpc-status", "0").set_body_bytes(
                     b"\x00\x00\x00\x00\x09\x0a\x07\x0a\x05\x22\x01u\x40\x01".to_vec(),
                 ),
             }
@@ -873,6 +873,7 @@ async fn failed_archive_loaded_list_tracks_attachment_not_cached_metadata() -> R
                     };
                     let response = ResponseTemplate::new(200)
                         .insert_header("content-type", "application/grpc")
+                        .insert_header("grpc-status", "0")
                         .set_body_bytes(body);
                     if outcome == "slow-history" {
                         response.set_delay(std::time::Duration::from_secs(10))

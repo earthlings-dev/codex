@@ -30,6 +30,7 @@ use codex_app_server_protocol::RequestId;
 use codex_app_server_protocol::ServerNotification;
 use codex_app_server_protocol::ServerRequest;
 use codex_app_server_protocol::ThreadClosedNotification;
+use codex_app_server_protocol::ThreadItemPayload;
 use codex_app_server_protocol::ThreadLoadedListResponse;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_core::config::ConfigBuilder;
@@ -42,6 +43,215 @@ use std::sync::Arc;
 use std::time::Duration;
 use tempfile::TempDir;
 use tokio::time::timeout;
+
+#[test_case(false; "connected_desktop_client")]
+#[test_case(true; "last_client_disconnected")]
+#[tokio::test]
+async fn app_server_compacts_a_catalog_model_without_a_client_request(
+    disconnect: bool,
+) -> Result<()> {
+    core_test_support::skip_if_no_network!(Ok(()));
+    let model = "test-catalog-future-model";
+    let answer = |id, message, tokens| {
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created(id),
+                responses::ev_assistant_message(id, message),
+                responses::ev_completed_with_tokens(id, tokens),
+            ]),
+        }]
+    };
+    let (server, responses_sent) = start_streaming_sse_server(vec![
+        answer("seed", "Saved the conversation state.", 20_300),
+        vec![StreamingSseChunk {
+            gate: None,
+            body: responses::sse(vec![
+                responses::ev_response_created("compacted"),
+                json!({
+                    "type": "response.output_item.done",
+                    "item": {"type": "compaction", "encrypted_content": "COMPACTED"}
+                }),
+                responses::ev_completed_with_tokens("compacted", /*total_tokens*/ 200),
+            ]),
+        }],
+        answer("follow-up", "Continuing the task.", 300),
+    ])
+    .await;
+    let home = TempDir::new()?;
+    let catalog_path = home.path().join("catalog.json");
+    let mut catalog = codex_models_manager::bundled_models_response()?;
+    catalog.models.truncate(1);
+    catalog.models[0].slug = model.to_string();
+    std::fs::write(&catalog_path, serde_json::to_vec(&catalog)?)?;
+
+    MockResponsesConfig::new(server.uri())
+        .with_model(model)
+        .with_root_config("thread_unload_delay_secs = 1\nmodel_context_window = 100000\nmodel_auto_compact_token_limit = 200000")
+        .with_root_config(&format!("model_catalog_json = {}", toml::Value::String(catalog_path.to_string_lossy().into_owned())))
+        .with_provider_config("supports_websockets = false\n[model_providers.mock_provider.capabilities]\nremote_compaction = 'v2'")
+        .write(home.path())?;
+    let config = Arc::new(
+        ConfigBuilder::default()
+            .codex_home(home.path().to_path_buf())
+            .build()
+            .await?,
+    );
+    let auth =
+        AuthManager::shared_from_config(config.as_ref(), /*enable_codex_api_key_env*/ false)
+            .await?;
+    let (processor, mut outgoing) = build_test_processor(config, auth).await;
+    let client_id = ConnectionId(1);
+    let client = Arc::new(ConnectionSessionState::new(ConnectionOrigin::WebSocket));
+    let result: Result<()> = async {
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            json!({"id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": "desktop-test", "version": "1"}
+            }}),
+        )
+        .await;
+        let _: InitializeResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 1).await;
+        processor
+            .connection_initialized(client_id, client.request_attestation())
+            .await;
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            json!({"id": 2, "method": "thread/start", "params": {"ephemeral": true}}),
+        )
+        .await;
+        let started: ThreadStartResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 2).await;
+        let start_turn = |id: i64, text: &str| {
+            json!({"id": id, "method": "turn/start", "params": {
+                "threadId": started.thread.id,
+                "input": [{"type": "text", "text": text}]
+            }})
+        };
+        send_request(
+            &processor,
+            client_id,
+            &client,
+            start_turn(3, "Seed conversation"),
+        )
+        .await;
+        let start: TurnStartResponse =
+            read_response_from(&mut outgoing, client_id, /*request_id*/ 3).await;
+        timeout(Duration::from_secs(/*secs*/ 10), async {
+            loop {
+                let envelope = outgoing
+                    .recv()
+                    .await
+                    .context("app-server event stream closed")?;
+                if let OutgoingEnvelope::ToConnection {
+                    message: OutgoingMessage::AppServerNotification(notification),
+                    ..
+                } = envelope
+                    && let ServerNotification::TurnCompleted(completed) = notification.notification
+                    && completed.turn.id == start.turn.id
+                {
+                    assert_eq!(
+                        completed.turn.status,
+                        codex_app_server_protocol::TurnStatus::Completed
+                    );
+                    return Ok::<_, anyhow::Error>(());
+                }
+            }
+        })
+        .await
+        .context("app-server did not report the seed turn's completion")??;
+        if disconnect {
+            processor.connection_closed(client_id, &client).await;
+        }
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(/*secs*/ 19 * 60)).await;
+        let requests_before_target = server.requests().await.len();
+        tokio::time::advance(Duration::from_secs(/*secs*/ 60)).await;
+        tokio::time::resume();
+        assert_eq!(requests_before_target, 1);
+
+        let compaction_sent = responses_sent
+            .into_iter()
+            .nth(1)
+            .context("compaction response fixture")?;
+        timeout(Duration::from_secs(/*secs*/ 10), compaction_sent)
+            .await
+            .context("server did not initiate idle compaction")??;
+        let requests = server.requests().await;
+        assert_eq!(requests.len(), 2);
+        let compact: serde_json::Value = serde_json::from_slice(&requests[1])?;
+        assert_eq!(compact["model"], json!(model));
+        assert!(compact["input"].as_array().is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item["type"] == "compaction_trigger")
+        }));
+        if !disconnect {
+            timeout(Duration::from_secs(/*secs*/ 10), async {
+                let mut compacted_turn = None;
+                while let Some(envelope) = outgoing.recv().await {
+                    let OutgoingEnvelope::ToConnection {
+                        message: OutgoingMessage::AppServerNotification(notification),
+                        ..
+                    } = envelope
+                    else {
+                        continue;
+                    };
+                    match notification.notification {
+                        ServerNotification::ItemCompleted(completed)
+                            if matches!(
+                                completed.item.payload,
+                                ThreadItemPayload::ContextCompaction { .. }
+                            ) =>
+                        {
+                            assert_eq!(completed.thread_id, started.thread.id);
+                            compacted_turn = Some(completed.turn_id);
+                        }
+                        ServerNotification::TurnCompleted(completed)
+                            if compacted_turn.as_ref() == Some(&completed.turn.id) =>
+                        {
+                            assert_eq!(
+                                completed.turn.status,
+                                codex_app_server_protocol::TurnStatus::Completed
+                            );
+                            return Ok(());
+                        }
+                        _ => {}
+                    }
+                }
+                anyhow::bail!("app-server event stream closed before compaction completed")
+            })
+            .await
+            .context("client did not receive the completed compaction item")??;
+            send_request(&processor, client_id, &client, start_turn(4, "Continue")).await;
+            timeout(
+                Duration::from_secs(/*secs*/ 10),
+                server.wait_for_request_count(3),
+            )
+            .await
+            .context("missing follow-up model request")?;
+            let requests = server.requests().await;
+            let follow_up: serde_json::Value = serde_json::from_slice(&requests[2])?;
+            assert!(follow_up["input"].as_array().is_some_and(|items| {
+                items.iter().any(|item| {
+                    item["type"] == "compaction" && item["encrypted_content"] == "COMPACTED"
+                })
+            }));
+        }
+        Ok(())
+    }
+    .await;
+    drop(outgoing);
+    processor.clear_runtime_references();
+    processor.shutdown_threads().await;
+    server.shutdown().await;
+    result
+}
 
 #[tokio::test]
 async fn thread_start_unloads_after_requesting_connection_closes_during_mcp_startup() -> Result<()>

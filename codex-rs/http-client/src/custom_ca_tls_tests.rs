@@ -32,7 +32,8 @@ fn custom_intermediate_trust_preserves_hostname_validation() {
     };
     let config = build_rustls_client_config(Some(&bundle)).unwrap();
     let server = Arc::new(
-        rustls::ServerConfig::builder()
+        codex_utils_rustls_provider::server_config_builder(rustls::DEFAULT_VERSIONS)
+            .expect("TLS server versions")
             .with_no_client_auth()
             .with_single_cert(vec![leaf.der().clone()], leaf_key.into())
             .unwrap(),

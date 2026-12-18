@@ -1,7 +1,13 @@
 //! Use the OS resolver for macOS split DNS and to avoid explicit UDP port
 //! binds that trigger Windows Firewall prompts during outbound lookups.
 
-use rama_dns::DnsResolver;
+use rama_core::bytes::Bytes;
+use rama_core::futures::Stream;
+use rama_core::futures::TryStreamExt as _;
+use rama_core::futures::stream;
+use rama_dns::client::resolver::DnsAddressResolver;
+use rama_dns::client::resolver::DnsResolver;
+use rama_dns::client::resolver::DnsTxtResolver;
 use rama_net::address::Domain;
 use std::io;
 use std::net::IpAddr;
@@ -12,38 +18,51 @@ use tokio::net::lookup_host;
 #[derive(Clone)]
 pub(crate) struct SystemDnsResolver;
 
-impl DnsResolver for SystemDnsResolver {
+fn lookup<T: Send + 'static>(
+    domain: Domain,
+    select: impl Fn(IpAddr) -> Option<T> + Send + 'static,
+) -> impl Stream<Item = io::Result<T>> + Send {
+    stream::once(async move {
+        let addresses = lookup_host((lookup_name(&domain), 0)).await?;
+        Ok::<_, io::Error>(stream::iter(
+            addresses.filter_map(move |addr| select(addr.ip()).map(Ok)),
+        ))
+    })
+    .try_flatten()
+}
+
+impl DnsAddressResolver for SystemDnsResolver {
     type Error = io::Error;
 
-    async fn ipv4_lookup(&self, domain: Domain) -> io::Result<Vec<Ipv4Addr>> {
-        Ok(lookup_host((lookup_name(&domain), 0))
-            .await?
-            .filter_map(|addr| match addr.ip() {
-                IpAddr::V4(ip) => Some(ip),
-                IpAddr::V6(_) => None,
-            })
-            .collect())
+    fn lookup_ipv4(&self, domain: Domain) -> impl Stream<Item = io::Result<Ipv4Addr>> + Send + '_ {
+        lookup(domain, |addr| match addr {
+            IpAddr::V4(ip) => Some(ip),
+            IpAddr::V6(_) => None,
+        })
     }
 
-    async fn ipv6_lookup(&self, domain: Domain) -> io::Result<Vec<Ipv6Addr>> {
-        Ok(lookup_host((lookup_name(&domain), 0))
-            .await?
-            .filter_map(|addr| match addr.ip() {
-                IpAddr::V4(_) => None,
-                IpAddr::V6(ip) => Some(ip),
-            })
-            .collect())
-    }
-
-    async fn txt_lookup(&self, _domain: Domain) -> io::Result<Vec<Vec<u8>>> {
-        // TCP connectors only need address lookups. Do not silently fall back to
-        // a resolver with different DNS routing for unsupported record types.
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "the system address resolver does not support TXT lookups",
-        ))
+    fn lookup_ipv6(&self, domain: Domain) -> impl Stream<Item = io::Result<Ipv6Addr>> + Send + '_ {
+        lookup(domain, |addr| match addr {
+            IpAddr::V4(_) => None,
+            IpAddr::V6(ip) => Some(ip),
+        })
     }
 }
+
+impl DnsTxtResolver for SystemDnsResolver {
+    type Error = io::Error;
+
+    fn lookup_txt(&self, _domain: Domain) -> impl Stream<Item = io::Result<Bytes>> + Send + '_ {
+        // TCP connectors only need address lookups. Do not silently fall back to
+        // a resolver with different DNS routing for unsupported record types.
+        stream::once(std::future::ready(Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the system address resolver does not support TXT lookups",
+        ))))
+    }
+}
+
+impl DnsResolver for SystemDnsResolver {}
 
 #[cfg(windows)]
 fn lookup_name(domain: &Domain) -> String {

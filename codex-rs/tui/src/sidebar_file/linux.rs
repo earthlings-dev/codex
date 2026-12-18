@@ -38,6 +38,11 @@ struct GuardedFile {
     changes: OwnedFd,
 }
 
+fn register_changes(changes: OwnedFd) -> std::io::Result<AsyncFd<OwnedFd>> {
+    // SAFETY: The registration owns the inotify descriptor and keeps it open and unchanged.
+    unsafe { AsyncFd::register(changes) }.map_err(std::io::Error::from)
+}
+
 impl GuardedFile {
     fn open(path: &Path, expected: LocalFile) -> Result<Self, &'static str> {
         let file = File::options()
@@ -155,7 +160,7 @@ pub(crate) async fn perform(
         })
         .map_err(|_| UNAVAILABLE)?;
     let (guard, permit) = rx.await.map_err(|_| UNAVAILABLE)??;
-    let changes = AsyncFd::new(guard.changes).map_err(|_| MONITORING)?;
+    let changes = register_changes(guard.changes).map_err(|_| MONITORING)?;
     let mut messages = MessageStream::from(&bus);
     let args = ("", Fd::from(&guard.file), options);
     let request: OwnedObjectPath = tokio::select! {

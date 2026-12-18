@@ -275,7 +275,6 @@ impl SlashCommand {
             | SlashCommand::Fork
             | SlashCommand::Worktree
             | SlashCommand::Init
-            | SlashCommand::Compact
             | SlashCommand::Recap
             | SlashCommand::Export
             | SlashCommand::Keymap
@@ -293,6 +292,7 @@ impl SlashCommand {
             | SlashCommand::MemoryDrop
             | SlashCommand::MemoryUpdate => false,
             SlashCommand::Diff
+            | SlashCommand::Compact
             | SlashCommand::Archive
             | SlashCommand::Resume
             | SlashCommand::Model

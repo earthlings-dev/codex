@@ -9,10 +9,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use pretty_assertions::assert_eq;
 use rama_core::ServiceInput;
-use rama_tls_rustls::dep::pki_types::CertificateDer;
-use rama_tls_rustls::dep::pki_types::ServerName;
-use rama_tls_rustls::dep::tokio_rustls::TlsConnector;
 use rama_tls_rustls::dep::tokio_rustls::client::TlsStream;
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::ServerName;
 use std::net::SocketAddr;
 use tokio::net::TcpStream;
 
@@ -129,18 +128,14 @@ async fn only_the_issuing_command_can_redeem_a_file_placeholder() -> Result<()> 
     // Either the MITM proxy or the passthrough origin may terminate a client's TLS connection.
     let mut roots = origin_roots;
     roots.add(CertificateDer::from_pem_file(ca.certificate_path())?)?;
-    let client = TlsConnector::from(Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    ));
+    let client = tls_client(roots);
     let (observed, mut received) = mpsc::unbounded_channel();
     let handler = service_fn(move |request: Request| {
         let auth = request.headers()["authorization"]
             .to_str()
             .expect("ASCII authorization");
         observed
-            .send((request.uri().path().to_owned(), auth.to_owned()))
+            .send((path_for_log(request.uri()), auth.to_owned()))
             .expect("record request");
         let response = Response::builder()
             .header("content-length", "0")
@@ -224,7 +219,7 @@ async fn only_the_issuing_command_can_redeem_a_file_placeholder() -> Result<()> 
                     let handler = handler.clone();
                     sessions.spawn(async move {
                         let stream = acceptor.accept(socket).await?;
-                        HttpServer::http1().service(handler).serve(ServiceInput::new(stream)).await
+                        HttpServer::new_http1(Executor::default()).service(handler).serve(ServiceInput::new(stream)).await
                             .map_err(|error| anyhow::anyhow!("serve TLS origin: {error}"))
                     });
                 }

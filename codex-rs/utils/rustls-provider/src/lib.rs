@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::sync::Once;
 
 const REQUIRED_SIGNATURE_SCHEME: rustls::SignatureScheme =
@@ -29,6 +30,29 @@ pub fn ensure_rustls_crypto_provider() {
             "installed rustls crypto provider must support {REQUIRED_SIGNATURE_SCHEME:?}"
         );
     });
+}
+
+fn process_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    ensure_rustls_crypto_provider();
+    let Some(provider) = rustls::crypto::CryptoProvider::get_default() else {
+        panic!("rustls provider was not installed");
+    };
+    Arc::clone(provider)
+}
+
+/// Keep the process provider and the safe protocol defaults used by rustls clients.
+pub fn client_config_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>
+{
+    rustls::ClientConfig::builder_with_provider(process_provider())
+        .with_safe_default_protocol_versions()
+        .unwrap_or_else(|err| panic!("incompatible default TLS versions: {err}"))
+}
+
+/// Use the same provider for servers while preserving each listener's protocol restrictions.
+pub fn server_config_builder(
+    versions: &[&'static rustls::SupportedProtocolVersion],
+) -> Result<rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>, rustls::Error> {
+    rustls::ServerConfig::builder_with_provider(process_provider()).with_protocol_versions(versions)
 }
 
 fn provider_supports_required_signature_scheme(provider: &rustls::crypto::CryptoProvider) -> bool {

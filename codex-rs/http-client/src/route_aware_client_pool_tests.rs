@@ -304,14 +304,14 @@ async fn request_failures_classify_real_untrusted_rustls_certificate_handshakes(
 }
 
 async fn assert_untrusted_certificate_classified(client_builder: HttpClientBuilder) {
-    codex_utils_rustls_provider::ensure_rustls_crypto_provider();
     let certificate = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])
         .expect("self-signed certificate should generate");
     let private_key = rustls::pki_types::PrivateKeyDer::Pkcs8(
         rustls::pki_types::PrivatePkcs8KeyDer::from(certificate.signing_key.serialize_der()),
     );
     let configuration = Arc::new(
-        rustls::ServerConfig::builder()
+        codex_utils_rustls_provider::server_config_builder(rustls::DEFAULT_VERSIONS)
+            .expect("TLS server versions")
             .with_no_client_auth()
             .with_single_cert(vec![certificate.cert.der().clone()], private_key)
             .expect("TLS server should be configured"),

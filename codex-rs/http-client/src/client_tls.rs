@@ -8,10 +8,6 @@ use std::io;
 use std::sync::Arc;
 
 #[cfg(windows)]
-use codex_utils_rustls_provider::ensure_rustls_crypto_provider;
-#[cfg(windows)]
-use rustls::ClientConfig;
-#[cfg(windows)]
 use rustls::RootCertStore;
 #[cfg(windows)]
 use rustls_pki_types::CertificateDer;
@@ -91,8 +87,8 @@ impl HttpClientTlsConfig {
         } else {
             crate::custom_ca::build_rustls_root_store_with_custom_ca().map_err(io::Error::other)?
         };
-        ensure_rustls_crypto_provider();
-        let builder = ClientConfig::builder().with_root_certificates(roots);
+        let builder =
+            codex_utils_rustls_provider::client_config_builder().with_root_certificates(roots);
         let config = if let Some(identity) = &self.client_identity {
             let certificates = CertificateDer::pem_slice_iter(&identity.pem)
                 .collect::<Result<Vec<_>, _>>()

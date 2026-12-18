@@ -367,7 +367,7 @@ pub(crate) async fn evaluate_host_policy_for_dial(
     request: &NetworkPolicyRequest,
     dial: Option<(
         &rama_net::address::HostWithPort,
-        &mut rama_core::extensions::Extensions,
+        &rama_core::extensions::Extensions,
     )>,
 ) -> Result<NetworkDecision> {
     evaluate_for_transaction(state, decider, request, dial, /*transaction*/ None).await
@@ -379,7 +379,7 @@ pub(crate) async fn evaluate_for_transaction(
     request: &NetworkPolicyRequest,
     dial: Option<(
         &rama_net::address::HostWithPort,
-        &mut rama_core::extensions::Extensions,
+        &rama_core::extensions::Extensions,
     )>,
     transaction: Option<crate::HttpTransaction>,
 ) -> Result<NetworkDecision> {

@@ -18,7 +18,7 @@ codex-http-client = { workspace = true }
 rustls = { workspace = true, features = ["prefer-post-quantum"] }
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
 tokio = { version = "1", features = ["rt"] }
-tracing = { version = "0.1.44", features = ["log"] }
+tracing = { version = "0.1.45", features = ["log"] }
 which = "8.0"
 
 # Build OpenSSL from source for standalone musl builds.

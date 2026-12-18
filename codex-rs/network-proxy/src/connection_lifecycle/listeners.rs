@@ -3,6 +3,8 @@
 use super::scope::ConnectionLifecycle;
 use anyhow::Result;
 use rama_core::graceful::ShutdownGuard;
+use rama_core::rt::Executor;
+use rama_tcp::server::TcpListener;
 use std::future::Future;
 use tokio::task::JoinSet;
 
@@ -17,6 +19,13 @@ impl ProxyListeners {
             connections: ConnectionLifecycle::new(),
             listeners: JoinSet::new(),
         }
+    }
+
+    pub(crate) fn register(&self, listener: std::net::TcpListener) -> std::io::Result<TcpListener> {
+        TcpListener::try_from_std_tcp_listener(
+            listener,
+            Executor::graceful(self.connections.guard()),
+        )
     }
 
     pub(crate) fn spawn<F, Fut>(&mut self, listener: F)

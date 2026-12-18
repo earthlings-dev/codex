@@ -463,7 +463,7 @@ where
                             self.emit_warning(
                                 thread_store.level_id(),
                                 Some(&input.turn_id),
-                                warning.clone(),
+                                warning,
                             );
                         }
                         let fragment = SkillInstructions {
@@ -503,11 +503,7 @@ where
                     }
                     Err(message) => {
                         let warning = format!("Failed to load skill `{}`: {message}", entry.name);
-                        self.emit_warning(
-                            thread_store.level_id(),
-                            Some(&input.turn_id),
-                            warning.clone(),
-                        );
+                        self.emit_warning(thread_store.level_id(), Some(&input.turn_id), warning);
                     }
                 }
             }

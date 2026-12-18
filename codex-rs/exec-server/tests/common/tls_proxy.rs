@@ -46,12 +46,11 @@ pub(crate) struct TlsInterceptingProxy {
 
 impl TlsInterceptingProxy {
     pub(crate) fn start(expected_requests: usize) -> anyhow::Result<Self> {
-        codex_utils_rustls_provider::ensure_rustls_crypto_provider();
         let material = generate_tls_material()?;
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let address = listener.local_addr()?;
         let config = Arc::new(
-            rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            codex_utils_rustls_provider::server_config_builder(&[&rustls::version::TLS13])?
                 .with_no_client_auth()
                 .with_single_cert(vec![material.server_cert], material.server_key)?,
         );

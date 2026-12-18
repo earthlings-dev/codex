@@ -44,6 +44,61 @@ use tempfile::tempdir;
 use toml::Value as TomlValue;
 
 #[tokio::test]
+async fn load_config_resolves_plan_mode_model() -> anyhow::Result<()> {
+    let codex_home = tempdir()?;
+    let config = load_base_toml(
+        codex_home.abs(),
+        r#"
+model = "default-model"
+model_reasoning_effort = "xhigh"
+plan_mode_model = "planning-model"
+plan_mode_reasoning_effort = "max"
+"#,
+    )
+    .await?;
+
+    assert_eq!(config.model.as_deref(), Some("default-model"));
+    assert_eq!(config.model_reasoning_effort, Some(ReasoningEffort::XHigh));
+    assert_eq!(config.plan_mode_model.as_deref(), Some("planning-model"));
+    assert_eq!(
+        config.plan_mode_reasoning_effort,
+        Some(ReasoningEffort::Max)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_plan_mode_model_preserves_default_model_and_inherited_effort() -> anyhow::Result<()>
+{
+    let fixture = ConfigFixture::new()?;
+    fixture.write_user_config(
+        r#"
+model = "chat-model"
+plan_mode_model = "base-plan-model"
+plan_mode_reasoning_effort = "high"
+"#,
+    )?;
+    let selected = fixture.codex_home.join("work.config.toml");
+    std::fs::write(&selected, r#"plan_mode_model = "work-plan-model""#)?;
+    let config = fixture
+        .builder()
+        .loader_overrides(LoaderOverrides {
+            user_config_path: Some(selected.abs()),
+            user_config_profile: Some("work".parse().expect("profile name")),
+            ..LoaderOverrides::without_managed_config_for_tests()
+        })
+        .build()
+        .await?;
+    assert_eq!(config.model.as_deref(), Some("chat-model"));
+    assert_eq!(config.plan_mode_model.as_deref(), Some("work-plan-model"));
+    assert_eq!(
+        config.plan_mode_reasoning_effort,
+        Some(ReasoningEffort::High)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn load_config_resolves_thread_unload_delay() -> anyhow::Result<()> {
     let codex_home = tempdir()?;
     for (toml, seconds) in [

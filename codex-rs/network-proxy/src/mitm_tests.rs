@@ -52,7 +52,7 @@ fn policy_ctx(
     MitmPolicyContext {
         target_host: target_host.to_string(),
         target_port,
-        scheme: Scheme::HTTPS,
+        scheme: Protocol::HTTPS,
         mode,
         app_state,
     }
@@ -521,12 +521,12 @@ async fn mitm_policy_records_hook_denials_in_full_mode() {
     network.set_allowed_domains(vec!["api.github.com".to_string()]);
     let app_state = Arc::new(network_proxy_state_for_policy(network));
     for (method, scheme, port, values) in [
-        (Method::GET, Scheme::HTTPS, 443, &["guest"][..]),
-        (Method::POST, Scheme::HTTPS, 443, &[]),
-        (Method::POST, Scheme::HTTPS, 443, &["wrong"]),
-        (Method::POST, Scheme::HTTPS, 443, &["guest", "guest"]),
-        (Method::POST, Scheme::HTTP, 80, &["guest"]),
-        (Method::POST, Scheme::HTTPS, 8443, &["guest"]),
+        (Method::GET, Protocol::HTTPS, 443, &["guest"][..]),
+        (Method::POST, Protocol::HTTPS, 443, &[]),
+        (Method::POST, Protocol::HTTPS, 443, &["wrong"]),
+        (Method::POST, Protocol::HTTPS, 443, &["guest", "guest"]),
+        (Method::POST, Protocol::HTTP, 80, &["guest"]),
+        (Method::POST, Protocol::HTTPS, 8443, &["guest"]),
     ] {
         let mut ctx = policy_ctx(app_state.clone(), NetworkMode::Full, "api.github.com", port);
         ctx.scheme = scheme;

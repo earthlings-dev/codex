@@ -9,13 +9,15 @@ fn platform_tls_rejects_a_self_signed_server() {
         build_windows_platform_tls_config().expect("configure platform verification");
     let certified_key = rcgen::generate_simple_self_signed(vec!["localhost".to_string()])
         .expect("generate untrusted certificate");
-    let server_config = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![certified_key.cert.der().clone()],
-            certified_key.signing_key.into(),
-        )
-        .expect("configure test server");
+    let server_config =
+        codex_utils_rustls_provider::server_config_builder(rustls::DEFAULT_VERSIONS)
+            .expect("TLS server versions")
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![certified_key.cert.der().clone()],
+                certified_key.signing_key.into(),
+            )
+            .expect("configure test server");
     let mut client = rustls::ClientConnection::new(
         client_config,
         "localhost".try_into().expect("valid server name"),

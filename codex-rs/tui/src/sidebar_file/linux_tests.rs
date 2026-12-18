@@ -13,7 +13,7 @@ async fn file_descriptor_stays_bound_to_the_observed_file() -> color_eyre::Resul
     std::fs::write(&path, "one")?;
     let file = LocalFile::inspect(&uri).await.expect("file");
     let mut guard = GuardedFile::open(&path, file).expect("descriptor");
-    let changes = AsyncFd::new(guard.changes)?;
+    let changes = register_changes(guard.changes)?;
     let moved = dir.path().join("moved");
     std::fs::rename(&path, &moved)?;
     let _event = tokio::time::timeout(Duration::from_secs(2), changes.readable()).await??;

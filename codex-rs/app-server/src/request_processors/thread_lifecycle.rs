@@ -1,3 +1,4 @@
+use super::idle_compaction::IdleCompaction;
 use super::mcp_processor::McpRequests;
 use super::thread_processor::THREAD_ITEMS_MAX_LIMIT;
 use super::thread_processor::thread_turns_page_size;
@@ -32,6 +33,7 @@ mod replay_tests;
 
 #[derive(Clone)]
 pub(super) struct ListenerTaskContext {
+    pub(super) config_manager: ConfigManager,
     pub(super) thread_manager: Arc<ThreadManager>,
     pub(super) thread_store: Arc<dyn ThreadStore>,
     pub(super) thread_state_manager: ThreadStateManager,
@@ -525,6 +527,7 @@ async fn start_listener(
         )
     };
     let ListenerTaskContext {
+        config_manager,
         outgoing,
         thread_manager,
         thread_store,
@@ -540,10 +543,12 @@ async fn start_listener(
         == codex_protocol::protocol::ThreadHistoryMode::Paginated
         && conversation.rollout_path().is_some();
     tokio::spawn(async move {
+        let mut idle_compaction = IdleCompaction::default();
         let mut replays = JoinSet::new();
         let mut mcp_turn_id = String::new();
         let mut mcp_result_ids = Vec::new();
         let shutdown_complete = loop {
+            let idle_compaction_deadline = idle_compaction.deadline();
             tokio::select! {
                 biased;
                 _ = &mut cancel_rx => {
@@ -590,6 +595,7 @@ async fn start_listener(
                             || conversation.session_telemetry(),
                         );
                     }
+                    idle_compaction.observe(&conversation, &event).await;
 
                     // Track the event before emitting any typed translations
                     // so thread-local state such as raw event opt-in stays
@@ -672,6 +678,15 @@ async fn start_listener(
                         }
                     }
                 }
+                _ = async {
+                    if let Some(deadline) = idle_compaction_deadline {
+                        tokio::time::sleep_until(deadline).await;
+                    }
+                }, if idle_compaction_deadline.is_some() => {
+                    if idle_compaction.submit_due(&conversation, &config_manager).await {
+                        unloading_state.note_thread_activity_observed();
+                    }
+                }
                 idle_guard = async {
                     if unloading_state.wait_for_unloading_trigger().await {
                         // Keep serving listener commands while a cold resume attaches its subscriber.
@@ -679,7 +694,7 @@ async fn start_listener(
                     } else {
                         None
                     }
-                } => {
+                }, if idle_compaction_deadline.is_none() => {
                     let Some(_idle_guard) = idle_guard else {
                         break false;
                     };

@@ -1418,6 +1418,15 @@ mod thread_processor_behavior_tests {
         let thread_status = thread_watch_manager.subscribe(thread_id).await;
         ensure_conversation_listener(
             ListenerTaskContext {
+                config_manager: ConfigManager::new(
+                    test.config.codex_home.to_path_buf(),
+                    Vec::new(),
+                    LoaderOverrides::without_managed_config_for_tests(),
+                    /*strict_config*/ false,
+                    CloudConfigBundleLoader::default(),
+                    Arg0DispatchPaths::default(),
+                    Arc::new(codex_config::StaticThreadConfigLoader::default()),
+                ),
                 thread_manager: test.thread_manager.clone(),
                 thread_store: Arc::clone(&test.thread_store),
                 thread_state_manager,

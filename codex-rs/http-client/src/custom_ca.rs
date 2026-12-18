@@ -244,9 +244,8 @@ fn build_rustls_client_config_with_env(
 fn build_rustls_client_config(
     bundle: Option<&ConfiguredCaBundle>,
 ) -> Result<Arc<ClientConfig>, BuildCustomCaTransportError> {
-    ensure_rustls_crypto_provider();
     Ok(Arc::new(
-        ClientConfig::builder()
+        codex_utils_rustls_provider::client_config_builder()
             .with_root_certificates(build_rustls_root_store(bundle)?)
             .with_no_client_auth(),
     ))

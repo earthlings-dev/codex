@@ -395,7 +395,19 @@ impl Session {
             turn.finishing = None;
             Arc::clone(&turn.turn_state)
         };
-        turn_state.lock().await.token_usage_at_turn_start = token_usage_at_turn_start.clone();
+        let history_before_turn = if task_kind == TaskKind::Regular {
+            Some(self.capture_compaction_prefix_at_turn_start().await)
+        } else {
+            None
+        };
+        {
+            let mut state = turn_state.lock().await;
+            state.token_usage_at_turn_start = token_usage_at_turn_start.clone();
+            state.history_before_turn = history_before_turn;
+            turn_context
+                .extension_data
+                .insert_arc(Arc::clone(&state.manual_compaction));
+        }
         self.emit_turn_start_lifecycle(
             turn_context.as_ref(),
             Some(&token_usage_at_turn_start),
@@ -1131,6 +1143,7 @@ impl Session {
         } else {
             ThreadIdleCause::Completed
         };
+        let allow_queued_compaction = abort.is_none() && !sampling_interrupted;
         let event = if let Some((reason, error)) = abort {
             if reason == TurnAbortReason::Interrupted {
                 run_turn_interrupt_hooks(self, &turn_context, &turn_state).await;
@@ -1191,6 +1204,14 @@ impl Session {
             warn!("failed to flush rollout after emitting terminal turn event: {err}");
         }
         if cleared_active_turn {
+            let pending = if allow_queued_compaction {
+                turn_state.lock().await.manual_compaction.take()
+            } else {
+                None
+            };
+            if let Some(id) = pending {
+                self.request_manual_compaction(id).await;
+            }
             self.maybe_start_turn_for_pending_work().await;
         }
         None

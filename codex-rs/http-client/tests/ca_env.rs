@@ -20,7 +20,6 @@ use rcgen::IsCa;
 use rcgen::KeyPair;
 use rcgen::KeyUsagePurpose;
 use rcgen::PKCS_ECDSA_P256_SHA256;
-use rustls_pki_types::CertificateDer;
 use rustls_pki_types::PrivateKeyDer;
 use std::fs;
 use std::io;
@@ -60,8 +59,7 @@ const TRUSTED_TEST_CERT: &str = include_str!("fixtures/test-ca-trusted.pem");
 
 struct Tls13Material {
     ca_cert_pem: String,
-    server_cert: CertificateDer<'static>,
-    server_key: PrivateKeyDer<'static>,
+    config: Arc<rustls::ServerConfig>,
 }
 
 struct Tls13TestServer {
@@ -138,8 +136,10 @@ fn run_probe_posting_through_tls_intercepting_proxy(
 }
 
 fn spawn_tls13_test_server() -> Tls13TestServer {
-    codex_utils_rustls_provider::ensure_rustls_crypto_provider();
-    let material = generate_tls13_material();
+    let Tls13Material {
+        ca_cert_pem,
+        config,
+    } = generate_tls13_material();
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("TLS test server should bind");
     listener
         .set_nonblocking(true)
@@ -148,12 +148,6 @@ fn spawn_tls13_test_server() -> Tls13TestServer {
         .local_addr()
         .expect("TLS test server should have a local address")
         .port();
-    let config = Arc::new(
-        rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-            .with_no_client_auth()
-            .with_single_cert(vec![material.server_cert], material.server_key)
-            .expect("TLS 1.3 server config should be valid"),
-    );
     let (request_tx, request_rx) = mpsc::channel();
 
     thread::spawn(move || {
@@ -162,7 +156,7 @@ fn spawn_tls13_test_server() -> Tls13TestServer {
     });
 
     Tls13TestServer {
-        ca_cert_pem: material.ca_cert_pem,
+        ca_cert_pem,
         request_rx,
         url: format!("https://127.0.0.1:{port}/oauth/token"),
     }
@@ -191,8 +185,10 @@ fn spawn_plain_http_origin() -> PlainHttpOrigin {
 }
 
 fn spawn_tls_intercepting_proxy() -> TlsInterceptingProxy {
-    codex_utils_rustls_provider::ensure_rustls_crypto_provider();
-    let material = generate_tls13_material();
+    let Tls13Material {
+        ca_cert_pem,
+        config,
+    } = generate_tls13_material();
     let listener = TcpListener::bind(("127.0.0.1", 0)).expect("TLS intercepting proxy should bind");
     listener
         .set_nonblocking(true)
@@ -201,12 +197,6 @@ fn spawn_tls_intercepting_proxy() -> TlsInterceptingProxy {
         .local_addr()
         .expect("TLS intercepting proxy should have a local address")
         .port();
-    let config = Arc::new(
-        rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
-            .with_no_client_auth()
-            .with_single_cert(vec![material.server_cert], material.server_key)
-            .expect("TLS intercepting proxy config should be valid"),
-    );
     let (request_tx, request_rx) = mpsc::channel();
 
     thread::spawn(move || {
@@ -215,7 +205,7 @@ fn spawn_tls_intercepting_proxy() -> TlsInterceptingProxy {
     });
 
     TlsInterceptingProxy {
-        ca_cert_pem: material.ca_cert_pem,
+        ca_cert_pem,
         request_rx,
         url: format!("http://127.0.0.1:{port}"),
     }
@@ -247,10 +237,17 @@ fn generate_tls13_material() -> Tls13Material {
         .signed_by(&server_key_pair, &ca)
         .expect("test server certificate should generate");
 
+    let config = codex_utils_rustls_provider::server_config_builder(&[&rustls::version::TLS13])
+        .expect("TLS 1.3 should be supported")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![server_cert.der().clone()],
+            PrivateKeyDer::from(server_key_pair),
+        )
+        .expect("TLS 1.3 server config should be valid");
     Tls13Material {
         ca_cert_pem: ca.pem(),
-        server_cert: server_cert.der().clone(),
-        server_key: PrivateKeyDer::from(server_key_pair),
+        config: Arc::new(config),
     }
 }
 

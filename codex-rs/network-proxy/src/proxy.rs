@@ -32,7 +32,6 @@ use anyhow::Context;
 use anyhow::Result;
 use clap::Parser;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use rama_tcp::server::TcpListener;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -1956,20 +1955,20 @@ impl NetworkProxy {
         }
 
         let reserved_listeners = local.reserved_listeners.as_ref();
+        let mut listeners = ProxyListeners::new();
         // A supervisor can publish readiness as soon as run() returns. Register both
         // reserved sockets with the runtime before starting either task.
         let http_listener = reserved_listeners
             .and_then(|listeners| listeners.take_http())
-            .map(TcpListener::try_from)
+            .map(|listener| listeners.register(listener))
             .transpose()
             .context("convert reserved HTTP proxy listener")?;
         let socks_listener = reserved_listeners
             .and_then(|listeners| listeners.take_socks())
-            .map(TcpListener::try_from)
+            .map(|listener| listeners.register(listener))
             .transpose()
             .context("convert reserved SOCKS5 proxy listener")?;
 
-        let mut listeners = ProxyListeners::new();
         let http_state = self.state.clone();
         let http_decider = self.policy_decider.clone();
         let http_addr = local.http_addr;

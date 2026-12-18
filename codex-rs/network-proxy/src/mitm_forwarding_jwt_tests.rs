@@ -12,9 +12,8 @@ use jsonwebtoken::Header as JwtHeader;
 use jsonwebtoken::Validation;
 use pretty_assertions::assert_eq;
 use rama_http::body::util::BodyExt;
-use rama_tls_rustls::dep::pki_types::CertificateDer;
-use rama_tls_rustls::dep::pki_types::ServerName;
-use rama_tls_rustls::dep::tokio_rustls::TlsConnector;
+use rustls_pki_types::CertificateDer;
+use rustls_pki_types::ServerName;
 use serde_json::json;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
@@ -220,11 +219,7 @@ async fn refreshes_jwt_only_for_its_attached_https_resource() {
     roots
         .add(CertificateDer::from_pem_file(owner.mitm.ca.certificate_path()).unwrap())
         .unwrap();
-    let client = TlsConnector::from(Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    ));
+    let client = tls_client(roots);
     let open_tunnel = |frame: &str, target: &str| {
         let mut preface = Vec::new();
         crate::attribution::write_attribution_frame(&mut preface, frame).unwrap();

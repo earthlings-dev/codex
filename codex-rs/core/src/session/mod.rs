@@ -283,6 +283,7 @@ use submission::SubmissionOp;
 mod cloud_plugins;
 mod input_origin;
 mod input_queue;
+pub(crate) mod input_wait_compaction;
 mod mcp;
 mod mcp_prewarm;
 mod mcp_refresh;
@@ -535,6 +536,16 @@ pub(crate) struct CompactionPrefix {
     pub(crate) generation: u64,
     pub(crate) len: usize,
     pub(crate) auth_owner: Option<AuthOwner>,
+}
+
+impl CompactionPrefix {
+    pub(crate) fn capture(history: &ContextManager, auth_owner: Option<AuthOwner>) -> Self {
+        Self {
+            generation: history.history_version(),
+            len: history.annotated_items().len(),
+            auth_owner,
+        }
+    }
 }
 
 pub(crate) enum CompactedHistoryInstallation<'a> {
@@ -4110,6 +4121,8 @@ impl Session {
         // Roots that preserve review evidence verify the answer before the tool resumes.
         let mut verify_on_return = verify.then(|| prompt.clone());
         let verify_on_accept = verify_on_return.take_if(|_| self.preserve_review_writes);
+        let (tx_compaction, rx_compaction) = oneshot::channel();
+        let answer_admitted = CancellationToken::new();
         let registration = self
             .active_turn
             .lock()
@@ -4120,6 +4133,9 @@ impl Session {
             .register(|tx_response| PendingUserInput {
                 tx_response,
                 verify_on_accept,
+                turn_id: turn_context.sub_id.clone(),
+                compaction: Some(tx_compaction),
+                answer_admitted: answer_admitted.clone(),
             });
 
         turn_context
@@ -4129,7 +4145,9 @@ impl Session {
         prompt.reply_id = Some(registration.id);
         self.send_event(turn_context, EventMsg::RequestUserInput(prompt))
             .await;
-        let mut accepted = registration.recv(self, |p| &p.questions).await?;
+        let answer = registration.recv(self, |p| &p.questions);
+        let mut accepted =
+            input_wait_compaction::wait_for_input(answer, rx_compaction, answer_admitted).await?;
         drop(user_wait);
         drop(elicitation);
         if let Some(recording) = accepted.recording.take() {
@@ -4153,6 +4171,7 @@ impl Session {
             else {
                 return;
             };
+            pending.answer_admitted.cancel();
             (pending, self.reserve_user_input_order().await)
         };
         let mut accepted = AcceptedUserInputResponse {

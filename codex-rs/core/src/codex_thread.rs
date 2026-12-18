@@ -552,6 +552,11 @@ impl CodexThread {
         Some(task.turn_context.capture_current_model_info().slug.clone())
     }
 
+    /// Core rechecks eligibility when the server submits the idle request.
+    pub async fn idle_compaction_eligible(&self) -> bool {
+        self.session.idle_compaction_eligible().await
+    }
+
     /// The isolation and tool restrictions actually captured at startup.
     pub fn session_isolation(&self) -> SessionIsolation {
         self.session.isolation
